@@ -87,8 +87,18 @@ novel convert 我有一扇穿界门.txt --to s --protect protect.txt -o out\
 ```powershell
 pip install -e .[dev]
 python -m pytest -q                    # 或 python -m unittest discover -s tests
+python -m coverage run -m pytest -q; python -m coverage report   # 当前 100% 行覆盖
 python scripts/check_docs.py           # 文档与代码一致性（符号 / 参数 / 链接）
 ```
+
+测试分层：
+
+- **单元**：编码嗅探 / BOM / 换行往返、词级转换与保护词边界、体检判定分支
+- **端到端**：CLI 三个子命令，覆盖目录批处理、默认命名、覆盖策略、GB18030 往返、混合换行、JSON 输出、失败退出码
+- **负例**：非法编码、BOM 与 GB18030 冲突、不支持的方向组合、文档里的假符号/假参数
+- **一致性**：`check_docs.py` 校验符号索引、模块覆盖率、CLI 参数和文档链接
+
+CI 在 GitHub Actions 上跑 Python 3.9 / 3.11 / 3.13 × Ubuntu / Windows 六组组合，每组都执行测试、覆盖率门禁（≥95%）与文档检查。
 
 目录结构：
 
@@ -101,6 +111,7 @@ src/novel_tools/
 tests/          # unittest 用例 + 繁体样例
 docs/           # 架构、技术选型、代码地图
 scripts/        # check_docs.py 一致性检查
+.github/        # CI：测试 + 覆盖率 + 文档检查
 ```
 
 ## 实测
@@ -121,6 +132,8 @@ scripts/        # check_docs.py 一致性检查
 - 转换质量取决于 OpenCC 词典；人名、生造词（如「穿界門」）建议进保护词表而不是改词典
 - 简→繁存在一对多（干→乾/幹），OpenCC 已有短语表覆盖常见搭配，生僻组合仍可能选错
 - 个别专名用字会被误转（如「哪吒」的「吒」已在词典里判为简体，实际不需要转，可用 `--protect` 兜底）
+- 混合换行（CRLF 与 LF 混用）会按原字节保留，不做统一；要统一请显式传 `--eol lf` 或 `--eol crlf`
+- 非 UTF-8 / UTF-16 编码不支持写 BOM，`--bom yes` 会直接报错而不是静默丢弃
 - 不做版面重排，只处理字符与编码；乱码修复（非编码问题）不在范围内
 - 版权内容请勿随仓库分发，`out/` 已在 `.gitignore` 中排除
 

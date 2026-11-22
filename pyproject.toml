@@ -14,7 +14,7 @@ keywords = ["novel", "chinese", "opencc", "traditional", "simplified"]
 dependencies = ["opencc-python-reimplemented>=0.1.7"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "coverage>=7"]
 
 [project.scripts]
 novel = "novel_tools.cli:main"
@@ -24,3 +24,11 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src/novel_tools"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95
+skip_covered = false

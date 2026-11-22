@@ -4,7 +4,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from novel_tools.encoding import encode_text, read_text, sniff_encoding, sniff_eol, write_text
+from novel_tools.encoding import (
+    TextMeta,
+    _cjk_ratio,
+    _decode_prefix,
+    encode_text,
+    read_text,
+    sniff_encoding,
+    sniff_eol,
+    write_text,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "繁体样例.txt"
 
@@ -24,10 +33,42 @@ class SniffTest(unittest.TestCase):
         self.assertEqual(enc, "gb18030")
         self.assertFalse(bom)
 
+    def test_truncated_sample_still_utf8(self):
+        # 采样被 1 MiB 截断时不能误判成 UTF-16 之类的编码
+        raw = ("繁體中文測試。" * 200_000).encode("utf-8")
+        enc, bom = sniff_encoding(raw)
+        self.assertEqual((enc, bom), ("utf-8", False))
+
+    def test_undecodable_sample_falls_back_to_utf8(self):
+        # 样本中部有非法字节，所有候选都失败时不应返回空编码名
+        raw = ("中文" * 100).encode("utf-8") + b"\xff\x80" + ("中文" * 100).encode("utf-8")
+        self.assertEqual(sniff_encoding(raw), ("utf-8", False))
+
     def test_eol_styles(self):
         self.assertEqual(sniff_eol(b"a\r\nb\r\n"), "crlf")
         self.assertEqual(sniff_eol(b"a\nb\n"), "lf")
         self.assertEqual(sniff_eol(b"a\rb\r"), "cr")
+        self.assertEqual(sniff_eol(b"no newline"), "lf")
+
+    def test_mixed_eol(self):
+        self.assertEqual(sniff_eol(b"a\r\nb\nc\r\nd\n"), "mixed")
+
+    def test_single_stray_line_ending_not_mixed(self):
+        body = b"\n".join(b"line" for _ in range(200))
+        self.assertEqual(sniff_eol(body + b"\r\nlast\r\n"), "lf")
+
+    def test_cjk_ratio(self):
+        self.assertEqual(_cjk_ratio(""), 0.0)
+        self.assertEqual(_cjk_ratio("纯中文测试"), 1.0)
+        self.assertLess(_cjk_ratio("abc"), 0.5)
+
+    def test_private_use_chars_penalised(self):
+        self.assertLess(_cjk_ratio("中文\ue000ab"), _cjk_ratio("中文ab"))
+
+    def test_decode_prefix_drops_truncated_tail(self):
+        text = "我有一扇穿界門" * 100
+        raw = text.encode("utf-8") + b"\xe7"
+        self.assertEqual(_decode_prefix(raw, "utf-8"), text)
 
 
 class ReadWriteTest(unittest.TestCase):
@@ -55,17 +96,76 @@ class ReadWriteTest(unittest.TestCase):
         self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
         self.assertEqual(data, b"\xef\xbb\xbf" + "甲\r\n乙\r\n".encode("utf-8"))
 
+    def test_eol_cr(self):
+        self.assertEqual(encode_text("甲\n乙", "utf-8", bom=False, eol="cr"), b"\xe7\x94\xb2\r\xe4\xb9\x99")
+
+    def test_eol_lf(self):
+        self.assertEqual(encode_text("甲\r\n乙", "utf-8", bom=False, eol="lf"), "甲\n乙".encode("utf-8"))
+
+    def test_bom_for_utf16(self):
+        self.assertEqual(encode_text("甲", "utf-16-le", bom=True), b"\xff\xfe" + "甲".encode("utf-16-le"))
+        self.assertEqual(encode_text("甲", "utf-16-be", bom=True), b"\xfe\xff" + "甲".encode("utf-16-be"))
+
+    def test_bom_rejected_for_gb18030(self):
+        with self.assertRaises(ValueError):
+            encode_text("中文", "gb18030", bom=True)
+
     def test_read_fixture(self):
         text, meta = read_text(FIXTURE)
         self.assertIn("穿界門", text)
         self.assertEqual(meta.encoding, "utf-8")
         self.assertGreater(meta.lines, 5)
 
+    def test_explicit_encoding_aliases(self):
+        src = self.dir / "alias.txt"
+        src.write_text("简体测试", encoding="gb18030")
+        _, meta = read_text(src, "gbk")
+        self.assertEqual(meta.encoding, "gb18030")
+        self.assertFalse(meta.bom)
+
+    def test_explicit_utf8_with_bom(self):
+        src = self.dir / "bom.txt"
+        src.write_bytes(b"\xef\xbb\xbf" + "带BOM".encode("utf-8"))
+        text, meta = read_text(src, "utf8")
+        self.assertEqual(text, "带BOM")
+        self.assertTrue(meta.bom)
+        self.assertEqual(meta.encoding, "utf-8")
+
+    def test_decode_failure_message(self):
+        src = self.dir / "broken.txt"
+        src.write_bytes(b"\xff\xfe\x00\x00")
+        with self.assertRaises(ValueError) as ctx:
+            read_text(src, "gb18030")
+        self.assertIn("--encoding", str(ctx.exception))
+
+    def test_empty_file(self):
+        src = self.dir / "empty.txt"
+        src.write_bytes(b"")
+        text, meta = read_text(src)
+        self.assertEqual(text, "")
+        self.assertEqual(meta.lines, 0)
+        self.assertEqual(meta.eol, "lf")
+        self.assertEqual(meta.as_dict()["size"], 0)
+
     def test_no_overwrite(self):
         dst = self.dir / "exists.txt"
         dst.write_text("旧", encoding="utf-8")
         with self.assertRaises(FileExistsError):
             write_text(dst, "新", "utf-8", overwrite=False)
+
+    def test_overwrite_replaces_atomically(self):
+        dst = self.dir / "out.txt"
+        write_text(dst, "第一版", "utf-8")
+        write_text(dst, "第二版", "utf-8", overwrite=True)
+        self.assertEqual(dst.read_text(encoding="utf-8"), "第二版")
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+
+    def test_meta_as_dict(self):
+        meta = TextMeta(encoding="utf-8", bom=False, eol="lf", size=10, lines=2)
+        self.assertEqual(
+            meta.as_dict(),
+            {"encoding": "utf-8", "bom": False, "eol": "lf", "size": 10, "lines": 2},
+        )
 
 
 if __name__ == "__main__":

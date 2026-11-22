@@ -15,6 +15,8 @@ novel-tools/
 │  └─ CODE-MAP.md            # 本文件
 ├─ scripts/
 │  └─ check_docs.py          # 文档 ↔ 代码一致性检查
+├─ .github/workflows/
+│  └─ tests.yml              # CI：测试 + 覆盖率 + 文档检查
 ├─ src/novel_tools/
 │  ├─ __init__.py            # 版本号
 │  ├─ cli.py                 # 命令行编排
@@ -85,7 +87,10 @@ novel-tools/
 | `cmd_detect(args)` | 批量体检，支持 `--json` |
 | `cmd_configs(args)` | 打印 OpenCC 配置与方向矩阵 |
 | `_expand(inputs, recursive)` | 展开文件 / 目录（`.txt` / `.md`），无匹配抛 `ValueError` |
-| `_out_path(src, out, target, multi)` | 决定输出路径：目录、单文件、或默认 `原名.tag.txt` |
+| `_out_path(src, out, target, multi, config)` | 决定输出路径：目录、单文件、或默认 `原名.tag.txt` |
+| `_per_k(hits, cjk)` | 每千字命中率，`cjk=0` 时返回 0（英文文本不除零） |
+| `TAG` | 目标语 → 输出标签（`simp` / `trad` / `tw` / `hk`） |
+| `CONFIG_TAGS` | `--config` 指定配置时覆盖标签，避免 s2tw 产出 `.simp.txt` |
 
 ### src/novel_tools/__init__.py
 
@@ -116,11 +121,11 @@ novel-tools/
 
 | 测试文件 | 覆盖对象 |
 | --- | --- |
-| `tests/test_encoding.py` | `sniff_encoding`、`sniff_eol`、`read_text`、`write_text`、`encode_text`、GB18030 + CRLF 往返 |
-| `tests/test_convert.py` | `convert_text`（词级 / 一对多）、保护词、`resolve_config`、`detect_script`、`preview_pairs` |
-| `tests/test_detect.py` | `char_sets`、`analyze` 的繁简判定、章节数与缩进统计 |
-| `tests/test_cli.py` | 三个子命令的端到端行为：输出命名、BOM/EOL 保持、dry-run、拒绝覆盖、`--json` |
-| `tests/test_docs_consistency.py` | 本文件的路径/符号、README 与 docs 的链接和 CLI 参数 |
+| `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节）、混合 EOL、UTF-16 BOM、GB18030 + CRLF 往返、BOM 与 GB18030 冲突 |
+| `tests/test_convert.py` | 词级转换与一对多、异体往返、保护词最长匹配 / 边界 / 正则元字符、方向矩阵、非法配置、采样窗口 |
+| `tests/test_detect.py` | 判定阈值全分支、章节正则变体、缩进段、空文本 / 英文文本、词典解析容错、JSON 结构 |
+| `tests/test_cli.py` | 三个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、覆盖策略、GB18030、混合换行、批量失败、parser 校验、`--version` |
+| `tests/test_docs_consistency.py` | 本文件的路径/符号、README 与 docs 的链接和 CLI 参数、检查器负例 |
 
 ## 外部数据
 
@@ -130,6 +135,15 @@ novel-tools/
 | `TSCharacters.txt` | `opencc/dictionary/` | 繁→简字形表，用于繁体证据字 |
 | `STCharacters.txt` | `opencc/dictionary/` | 简→繁字形表，用于简体证据字 |
 | 测试样例 | `tests/fixtures/繁体样例.txt` | 小体量繁体文本，覆盖缩进 / 章节 / 专名 |
+
+## 质量门禁
+
+| 门禁 | 命令 | 阈值 |
+| --- | --- | --- |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 全绿 |
+| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 100% |
+| 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
+| CI | `.github/workflows/tests.yml` | Python 3.9/3.11/3.13 × Ubuntu/Windows |
 
 ## 一致性检查
 

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from novel_tools import __version__
 from novel_tools.cli import main
 from novel_tools.encoding import read_text
 
@@ -28,6 +29,15 @@ class CliTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def _write(self, name: str, content: str, encoding: str = "utf-8", newline: str = "\n") -> Path:
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = content.replace("\n", newline)
+        path.write_bytes(text.encode(encoding))
+        return path
+
+    # ---------- convert ----------
+
     def test_convert_writes_simplified(self):
         out_dir = self.dir / "out"
         code, output = run_cli(["convert", str(FIXTURE), "--to", "s", "-o", str(out_dir), "--force"])
@@ -39,6 +49,28 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("穿界門", text)
         self.assertEqual(meta.encoding, "utf-8")
         self.assertIn("t2s", output)
+
+    def test_default_output_naming_simplified(self):
+        src = self._write("a/繁体.txt", "我有一扇穿界門。")
+        code, _ = run_cli(["convert", str(src), "--to", "s"])
+        self.assertEqual(code, 0)
+        self.assertTrue((src.parent / "繁体.simp.txt").exists())
+
+    def test_default_output_naming_traditional(self):
+        src = self._write("a/简体.txt", "他走进酒馆。")
+        code, _ = run_cli(["convert", str(src), "--to", "t"])
+        self.assertEqual(code, 0)
+        dst = src.parent / "简体.trad.txt"
+        self.assertTrue(dst.exists())
+        self.assertEqual(dst.read_text(encoding="utf-8"), "他走進酒館。")
+
+    def test_config_overrides_naming_tag(self):
+        src = self._write("a/简体.txt", "头发长，里面有人。")
+        code, _ = run_cli(["convert", str(src), "--config", "s2tw"])
+        self.assertEqual(code, 0)
+        dst = src.parent / "简体.tw.txt"
+        self.assertTrue(dst.exists())
+        self.assertEqual(dst.read_text(encoding="utf-8"), "頭髮長，裡面有人。")
 
     def test_in_place_with_bom_and_eol(self):
         src = self.dir / "crlf.txt"
@@ -65,6 +97,111 @@ class CliTest(unittest.TestCase):
         self.assertIn("已存在", output)
         self.assertEqual(dst.read_text(encoding="utf-8"), "占位")
 
+    def test_single_output_file_path(self):
+        dst = self.dir / "result.txt"
+        code, _ = run_cli(["convert", str(FIXTURE), "--to", "s", "-o", str(dst)])
+        self.assertEqual(code, 0)
+        self.assertIn("穿界门", dst.read_text(encoding="utf-8"))
+
+    def test_directory_flat_and_recursive(self):
+        novels = self.dir / "novels"
+        self._write("novels/a.txt", "穿界門。")
+        self._write("novels/b.md", "酒館。")
+        self._write("novels/c.bin", "穿界門。")
+        self._write("novels/sub/d.txt", "麵。")
+
+        out_flat = self.dir / "out-flat"
+        code, _ = run_cli(["convert", str(novels), "--to", "s", "-o", str(out_flat), "--force"])
+        self.assertEqual(code, 0)
+        names = sorted(p.name for p in out_flat.iterdir())
+        self.assertEqual(names, ["a.simp.txt", "b.simp.md"])
+
+        out_rec = self.dir / "out-rec"
+        code, _ = run_cli(["convert", str(novels), "--to", "s", "-o", str(out_rec), "-r", "--force"])
+        self.assertEqual(code, 0)
+        self.assertIn("d.simp.txt", {p.name for p in out_rec.iterdir()})
+
+    def test_multiple_inputs_into_output_dir(self):
+        a = self._write("a.txt", "穿界門。")
+        b = self._write("b.txt", "酒館。")
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(a), str(b), "--to", "s", "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        self.assertEqual({p.name for p in out.iterdir()}, {"a.simp.txt", "b.simp.txt"})
+
+    def test_empty_directory_errors(self):
+        empty = self.dir / "empty"
+        empty.mkdir()
+        code, output = run_cli(["convert", str(empty), "--to", "s"])
+        self.assertEqual(code, 2)
+        self.assertIn("没有匹配", output)
+
+    def test_protect_via_cli(self):
+        protect = self._write("protect.txt", "# 专名\n穿界門\n")
+        out = self.dir / "out"
+        code, _ = run_cli(
+            ["convert", str(FIXTURE), "--to", "s", "--protect", str(protect), "-o", str(out), "--force"]
+        )
+        self.assertEqual(code, 0)
+        text = (out / (FIXTURE.stem + ".simp.txt")).read_text(encoding="utf-8")
+        self.assertIn("穿界門", text)
+        self.assertIn("走进酒馆", text)
+
+    def test_gb18030_roundtrip(self):
+        src = self._write("gbk.txt", "第一行\n第二行\n", encoding="gb18030", newline="\r\n")
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(src), "--to", "s", "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        dst = out / "gbk.simp.txt"
+        text, meta = read_text(dst)
+        self.assertEqual(meta.encoding, "gb18030")
+        self.assertEqual(meta.eol, "crlf")
+        self.assertFalse(meta.bom)
+        self.assertEqual(text, "第一行\r\n第二行\r\n")
+
+    def test_bom_requested_on_gb18030_fails(self):
+        src = self._write("gbk.txt", "繁體測試\n", encoding="gb18030")
+        code, output = run_cli(["convert", str(src), "--to", "s", "--bom", "yes", "--force"])
+        self.assertEqual(code, 2)
+        self.assertIn("不支持 BOM", output)
+
+    def test_mixed_eol_preserved(self):
+        src = self.dir / "mixed.txt"
+        src.write_bytes("第一行\r\n第二行\n第三行\r\n".encode("utf-8"))
+        code, _ = run_cli(["convert", str(src), "--to", "s", "--in-place", "--force"])
+        self.assertEqual(code, 0)
+        data = src.read_bytes()
+        self.assertIn(b"\r\n", data)
+        self.assertIn("第二行\n".encode("utf-8"), data)
+        _, meta = read_text(src)
+        self.assertEqual(meta.eol, "mixed")
+
+    def test_to_sp_from_tw(self):
+        src = self._write("tw.txt", "裏面有人，網路連線。")
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(src), "--from", "tw", "--to", "sp", "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        self.assertIn("里面", (out / "tw.simp.txt").read_text(encoding="utf-8"))
+
+    def test_to_sp_requires_tw_source(self):
+        src = self._write("t.txt", "穿界門。")
+        code, output = run_cli(["convert", str(src), "--to", "sp"])
+        self.assertEqual(code, 2)
+        self.assertIn("不支持从", output)
+
+    def test_batch_continues_after_failure(self):
+        good = self._write("good.txt", "穿界門。", encoding="gb18030")
+        bad = self.dir / "bad.txt"
+        bad.write_bytes(b"\xff\xfe\x00\x00")
+        out = self.dir / "out"
+        code, output = run_cli(
+            ["convert", str(good), str(bad), "--encoding", "gb18030", "--to", "s", "-o", str(out), "--force"]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("共 1 个文件", output)
+
+    # ---------- detect ----------
+
     def test_detect_json(self):
         code, output = run_cli(["detect", str(FIXTURE), "--json"])
         self.assertEqual(code, 0)
@@ -73,16 +210,59 @@ class CliTest(unittest.TestCase):
         self.assertEqual(data[0]["encoding"], "utf-8")
         self.assertIn("繁", data[0]["verdict"])
 
+    def test_detect_text_output(self):
+        code, output = run_cli(["detect", str(FIXTURE)])
+        self.assertEqual(code, 0)
+        self.assertIn("结论:", output)
+        self.assertIn("编码 utf-8", output)
+        self.assertIn("样例繁体字", output)
+
+    def test_detect_english_file(self):
+        src = self._write("en.txt", "Hello world.\nChapter 1\n")
+        code, output = run_cli(["detect", str(src)])
+        self.assertEqual(code, 0)
+        self.assertIn("无中文内容", output)
+
+    def test_detect_decode_failure_returns_2(self):
+        bad = self.dir / "bad.txt"
+        bad.write_bytes(b"\xff\xfe\x00\x00")
+        code, output = run_cli(["detect", str(bad), "--encoding", "gb18030"])
+        self.assertEqual(code, 2)
+        self.assertIn("无法按", output)
+
+    def test_detect_directory_json_multiple(self):
+        a = self._write("d/a.txt", "穿界門。")
+        self._write("d/b.txt", "他走进酒馆。")
+        code, output = run_cli(["detect", str(a.parent), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(output)), 2)
+
     def test_missing_input(self):
-        code, _ = run_cli(["detect", str(self.dir / "nope.txt")])
-        self.assertNotEqual(code, 0)
+        code, output = run_cli(["detect", str(self.dir / "nope.txt")])
+        self.assertEqual(code, 2)
+        self.assertIn("找不到输入", output)
+
+    # ---------- configs / parser ----------
 
     def test_configs(self):
         code, output = run_cli(["configs"])
         self.assertEqual(code, 0)
         self.assertIn("t2s", output)
+        self.assertIn("s -> tw: s2tw", output)
+        self.assertNotIn("jp", output)
+
+    def test_version(self):
+        buf = io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stdout(buf):
+            main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn(__version__, buf.getvalue())
+
+    def test_invalid_to_choice_rejected_by_parser(self):
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+            main(["convert", str(FIXTURE), "--to", "jp"])
+        self.assertEqual(ctx.exception.code, 2)
 
 
 if __name__ == "__main__":
     unittest.main()
-

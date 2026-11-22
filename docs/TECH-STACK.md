@@ -36,6 +36,8 @@
 - 用例只用到 `assertEqual` / `assertRaises` / `assertIn`，unittest 足够。
 - `pyproject.toml` 写了 `[tool.pytest.ini_options]`，装了 pytest 也能直接 `pytest -q`，不锁定团队工具。
 - 需要 fixture / 参数化时再迁 pytest，用例写法不用大改。
+- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 441 条语句全命中。
+- CI 用 GitHub Actions 矩阵（Python 3.9/3.11/3.13 × Ubuntu/Windows）跑 `coverage run -m pytest`、`coverage report` 和 `scripts/check_docs.py`，不需要额外的服务或密钥。
 
 ### 4. 打包：setuptools + src 布局
 
@@ -80,5 +82,5 @@
 | 转换 | t2s，18.6 s |
 | 吞吐 | 约 1.8 μs/字符（含读盘、写盘） |
 | 内存 | 与文件同量级（几十 MB） |
-| 测试 | 35 个 unittest 用例，约 0.1 s |
+| 测试 | 102 个用例（unittest 风格），pytest 约 0.5 s，行覆盖率 100% |
 

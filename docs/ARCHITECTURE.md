@@ -69,6 +69,8 @@
 | 编码处理 | 自己嗅探 + 显式回退 | chardet / charset-normalizer | 少一个依赖，且能精确控制「UTF-8 → gb18030 → big5」的优先顺序；代价是启发式不如专用库全面 |
 | 大文件 | 全量读入内存 | 流式分块 | OpenCC 的上下文判断跨行，分块会切断短语；整本 30 MB 只占几十 MB 内存，可接受 |
 | 写盘 | 临时文件 + 原子替换 | 直接 open('w') | 转换中途异常不毁原文件，`--in-place` 才敢用 |
+| 混合换行 | 按原字节保留（`mixed` → keep） | 统一成 LF 或 CRLF | 强行统一会改写用户没要求改的字节；要统一由 `--eol` 显式指定 |
+| BOM | 仅 UTF-8 / UTF-16 允许，其它编码请求 BOM 直接报错 | 静默丢弃 | 静默丢弃会让 CLI 显示「/ BOM」而实际没有，属于谎报 |
 | 命令行 | 标准库 argparse | click / typer | 零依赖、行为稳定，子命令与参数足够简单；代价是帮助信息排版一般 |
 | 测试 | unittest | pytest | 不装额外包也能跑；`pyproject` 里保留 pytest 配置，装了也能直接用 |
 
@@ -81,7 +83,21 @@
 | 解码失败 | 提示用 `--encoding` 指定，跳过该文件 | 2（有失败即整体失败） |
 | 输出文件已存在且无 `--force` | `FileExistsError` 提示，跳过该文件 | 2 |
 | 不支持的 `--from/--to` 组合 | 列出支持组合 | 2 |
+| 目标编码不支持 BOM（如 gb18030 + `--bom yes`） | 报错并跳过该文件 | 2 |
 | 参数非法（如 `--eol cr`） | 由 argparse 拦截 | 2 |
+
+## 测试策略
+
+| 层级 | 范围 | 位置 |
+| --- | --- | --- |
+| 单元 | 编码嗅探、BOM/EOL 往返、转换与保护词边界、体检判定分支 | `tests/test_encoding.py`、`tests/test_convert.py`、`tests/test_detect.py` |
+| 端到端 | CLI 三个子命令：批处理、命名、覆盖策略、GB18030、混合换行、JSON、退出码 | `tests/test_cli.py` |
+| 负例 | 非法字节、BOM 冲突、不支持方向、伪造符号/参数 | 同上 + `tests/test_docs_consistency.py` |
+| 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接 | `scripts/check_docs.py` |
+
+- 行覆盖率 100%（441 条语句），CI 门禁 95%，矩阵为 Python 3.9/3.11/3.13 × Ubuntu/Windows。
+- `unittest` 与 `pytest` 两种入口都能跑；CI 用 pytest，本地可用 unittest，不锁定工具。
+- 大文件不在单测里造 30 MB 数据，避免测试时长膨胀；真实小说作为手动验收样本。
 
 ## 性能特征
 

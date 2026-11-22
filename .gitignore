@@ -13,6 +13,12 @@ dist/
 .venv/
 .venv*/
 
+# 测试与覆盖率产物
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
 # 编辑器 / 系统
 .idea/
 .vscode/
