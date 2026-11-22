@@ -1,0 +1,199 @@
+"""文本文件编码 / BOM / 换行符的嗅探与读写。
+
+小说 txt 常见的坑：GB18030 老文本、带 BOM 的 UTF-8、CRLF 混写。
+读写全程按二进制处理，避免 Python 文本模式在 Windows 上偷偷改写换行符。
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+_BOMS: tuple[tuple[bytes, str], ...] = (
+    (b"\xef\xbb\xbf", "utf-8"),
+    (b"\xff\xfe", "utf-16-le"),
+    (b"\xfe\xff", "utf-16-be"),
+)
+
+# UTF-16 只按 BOM 识别：无 BOM 时任何字节流都能“解码成功”，误判代价太高
+LEGACY_CANDIDATES = ("gb18030", "big5", "shift_jis")
+SNIFF_BYTES = 1 << 20  # 1 MiB 采样足够判断编码
+
+
+@dataclass
+class TextMeta:
+    """一次读取得到的文件元信息。"""
+
+    encoding: str
+    bom: bool
+    eol: str  # "lf" | "crlf" | "cr" | "mixed"
+    size: int
+    lines: int
+
+    def as_dict(self) -> dict:
+        return {
+            "encoding": self.encoding,
+            "bom": self.bom,
+            "eol": self.eol,
+            "size": self.size,
+            "lines": self.lines,
+        }
+
+
+def _cjk_ratio(text: str) -> float:
+    """中日韩字符占比，用于在多个候选编码中择优。"""
+    if not text:
+        return 0.0
+    cjk = 0
+    other = 0
+    for ch in text:
+        code = ord(ch)
+        if (
+            0x4E00 <= code <= 0x9FFF
+            or 0x3400 <= code <= 0x4DBF
+            or 0x20000 <= code <= 0x2FA1F
+            or 0x3000 <= code <= 0x303F
+            or 0xFF00 <= code <= 0xFFEF
+        ):
+            cjk += 1
+        elif ch in "\r\n\t":
+            continue
+        elif unicodedata.category(ch) in ("Cn", "Co", "Cs"):
+            other += 2  # 未分配/私用区字符，几乎肯定是错判编码
+        else:
+            other += 1
+    return cjk / (cjk + other)
+
+
+def _decode_prefix(data: bytes, encoding: str) -> str:
+    """解码采样前缀；末尾可能被截断的多字节字符直接丢弃。"""
+    if len(data) > 64:
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            data = data[:-64]
+    return data.decode(encoding)
+
+
+def sniff_encoding(raw: bytes) -> tuple[str, bool]:
+    """识别编码，返回 (编码名, 是否带 BOM)。"""
+    for bom, enc in _BOMS:
+        if raw.startswith(bom):
+            return enc, True
+
+    sample = raw[:SNIFF_BYTES]
+    try:
+        _decode_prefix(sample, "utf-8")
+        return "utf-8", False
+    except UnicodeDecodeError:
+        pass
+
+    best_enc, best_score = "", -1.0
+    for enc in LEGACY_CANDIDATES:
+        try:
+            text = _decode_prefix(sample, enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        score = _cjk_ratio(text)
+        # 同样分数时优先靠前的候选（gb18030 最常见）
+        if score > best_score:
+            best_enc, best_score = enc, score
+
+    return (best_enc or "utf-8"), False
+
+
+def sniff_eol(raw: bytes) -> str:
+    """判断换行风格。"""
+    sample = raw[:SNIFF_BYTES]
+    crlf = sample.count(b"\r\n")
+    cr = sample.count(b"\r") - crlf
+    lf = sample.count(b"\n") - crlf
+    styles = [s for s, n in (("crlf", crlf), ("cr", cr), ("lf", lf)) if n]
+    if not styles:
+        return "lf"
+    if len(styles) > 1 and min(crlf, cr, lf) > 0 and crlf / max(crlf + cr + lf, 1) < 0.9:
+        return "mixed"
+    return max((("crlf", crlf), ("cr", cr), ("lf", lf)), key=lambda kv: kv[1])[0]
+
+
+def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
+    """读取全文，按需自动识别编码；解码失败时给出明确提示。"""
+    path = Path(path)
+    raw = path.read_bytes()
+    bom = False
+    if encoding == "auto":
+        encoding, bom = sniff_encoding(raw)
+    else:
+        encoding = encoding.lower()
+        for candidate_bom, candidate_enc in _BOMS:
+            if candidate_enc == encoding and raw.startswith(candidate_bom):
+                bom = True
+                break
+        if encoding in ("utf-8", "utf8"):
+            encoding = "utf-8"
+        elif encoding in ("gbk", "gb2312", "gb18030"):
+            encoding = "gb18030"
+
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"{path} 无法按 {encoding} 解码（字节位置 {exc.start}）。"
+            f"可用 --encoding 指定，例如 --encoding gb18030"
+        ) from exc
+
+    if bom:
+        text = text.lstrip("\ufeff")
+
+    eol = sniff_eol(raw)
+    return text, TextMeta(
+        encoding=encoding,
+        bom=bom,
+        eol=eol,
+        size=len(raw),
+        lines=text.count("\n") + (0 if text.endswith("\n") or not text else 1),
+    )
+
+
+def _apply_eol(text: str, eol: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if eol == "crlf":
+        return text.replace("\n", "\r\n")
+    if eol == "cr":
+        return text.replace("\n", "\r")
+    return text
+
+
+def encode_text(text: str, encoding: str, bom: bool, eol: str = "keep") -> bytes:
+    """按目标编码 / BOM / 换行规则产出字节串。"""
+    payload = text if eol == "keep" else _apply_eol(text, eol)
+    codec = "utf-8" if encoding in ("utf-8", "utf8") else encoding
+    data = payload.encode(codec)
+    if bom and codec == "utf-8":
+        return b"\xef\xbb\xbf" + data
+    if bom and codec == "utf-16-le":
+        return b"\xff\xfe" + data
+    if bom and codec == "utf-16-be":
+        return b"\xfe\xff" + data
+    return data
+
+
+def write_text(
+    path: str | Path,
+    text: str,
+    encoding: str,
+    bom: bool = False,
+    eol: str = "keep",
+    overwrite: bool = True,
+) -> Path:
+    """写出文件（先写临时文件再替换，避免中途失败留下半截文本）。"""
+    path = Path(path)
+    if path.exists() and not overwrite:
+        raise FileExistsError(f"{path} 已存在，使用 --force 覆盖")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = encode_text(text, encoding, bom, eol)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+    return path

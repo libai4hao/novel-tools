@@ -1,0 +1,20 @@
+# 输出与本地测试产物
+out/
+*.simp.txt
+*.trad.txt
+*.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.venv*/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

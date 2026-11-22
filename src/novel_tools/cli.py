@@ -1,0 +1,219 @@
+"""命令行入口：novel convert / novel detect / novel configs。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import __version__
+from .convert import (
+    CONFIG_MATRIX,
+    SOURCE_ALIASES,
+    TARGET_NAMES,
+    available_configs,
+    convert_text,
+    detect_script,
+    load_protect_words,
+    preview_pairs,
+    resolve_config,
+)
+from .detect import analyze
+from .encoding import read_text, sniff_encoding, write_text
+
+TEXT_SUFFIXES = (".txt", ".md", ".text")
+TAG = {"s": "simp", "sp": "simp", "t": "trad", "tw": "tw", "hk": "hk", "jp": "jp"}
+
+
+def _expand(inputs: list[str], recursive: bool) -> list[Path]:
+    files: list[Path] = []
+    for item in inputs:
+        path = Path(item)
+        if path.is_dir():
+            pattern = "**/*" if recursive else "*"
+            files.extend(
+                p for p in sorted(path.glob(pattern)) if p.is_file() and p.suffix.lower() in TEXT_SUFFIXES
+            )
+        elif path.is_file():
+            files.append(path)
+        else:
+            raise ValueError(f"找不到输入: {path}")
+    if not files:
+        raise ValueError("没有匹配到任何文本文件（支持 .txt / .md）")
+    return files
+
+
+def _out_path(src: Path, out: str | None, target: str, multi: bool) -> Path:
+    tag = TAG.get(target, target)
+    default = src.with_name(f"{src.stem}.{tag}{src.suffix}")
+    if not out:
+        return default
+    out_path = Path(out)
+    looks_like_file = out_path.suffix.lower() in TEXT_SUFFIXES and not out.endswith(("/", "\\"))
+    if multi or not looks_like_file:
+        out_path.mkdir(parents=True, exist_ok=True)
+        return out_path / default.name
+    return out_path
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    files = _expand(args.inputs, args.recursive)
+    multi = len(files) > 1
+    protect = load_protect_words(args.protect) if args.protect else []
+    started = time.perf_counter()
+    failures = 0
+    total_chars = 0.0
+    total_secs = 0.0
+
+    for src in files:
+        t0 = time.perf_counter()
+        try:
+            text, meta = read_text(src, args.encoding)
+        except ValueError as exc:
+            print(f"✗ {src.name}: {exc}", file=sys.stderr)
+            failures += 1
+            continue
+
+        source = args.from_mode
+        if source == "auto":
+            source = detect_script(text)
+        config = args.config or resolve_config(source, args.to)
+
+        converted = convert_text(text, config, protect)
+        target_eol = meta.eol if args.eol == "keep" else args.eol
+        if target_eol == "mixed":
+            target_eol = "lf"
+        target_bom = meta.bom if args.bom == "keep" else args.bom == "yes"
+
+        if args.dry_run:
+            pairs = preview_pairs(text, converted)
+            print(f"· {src}  [{meta.encoding} / {meta.eol}]  {config}  预览 {len(pairs)} 处变化")
+            for before, after in pairs:
+                print(f"    - {before.strip()[:90]}")
+                print(f"    + {after.strip()[:90]}")
+            continue
+
+        dst = src if args.in_place else _out_path(src, args.out, args.to, multi)
+        try:
+            write_text(
+                dst,
+                converted,
+                encoding=meta.encoding,
+                bom=target_bom,
+                eol=target_eol,
+                overwrite=args.force or args.in_place,
+            )
+        except FileExistsError as exc:
+            print(f"✗ {src.name}: {exc}", file=sys.stderr)
+            failures += 1
+            continue
+        elapsed = time.perf_counter() - t0
+        total_secs += elapsed
+        total_chars += len(text)
+        print(
+            f"✓ {src.name} -> {Path(dst).name}  {config}  {len(text):,} 字  "
+            f"[{meta.encoding} / {target_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
+        )
+
+    if not args.dry_run:
+        print(
+            f"\n共 {len(files) - failures} 个文件，{int(total_chars):,} 字，"
+            f"转换耗时 {total_secs:.2f}s，总耗时 {time.perf_counter() - started:.2f}s"
+        )
+    return 0 if failures == 0 else 2
+
+
+def cmd_detect(args: argparse.Namespace) -> int:
+    files = _expand(args.inputs, args.recursive)
+    reports = []
+    for src in files:
+        try:
+            text, meta = read_text(src, args.encoding)
+        except ValueError as exc:
+            print(f"✗ {src.name}: {exc}", file=sys.stderr)
+            continue
+        reports.append(analyze(src, text, meta))
+
+    if args.json:
+        print(json.dumps([r.as_dict() for r in reports], ensure_ascii=False, indent=2))
+        return 0
+
+    for report in reports:
+        print(f"\n{report.path}")
+        print(
+            f"  编码 {report.encoding}{' (BOM)' if report.bom else ''} / 换行 {report.eol} / "
+            f"体积 {report.size / 1048576:.2f} MiB"
+        )
+        print(f"  行数 {report.lines:,} / 字符 {report.chars:,} / 汉字 {report.cjk:,} / 全角缩进段 {report.indent_paragraphs:,}")
+        print(f"  章节标记 {report.chapters:,}")
+        print(
+            f"  繁体证据字 {report.trad_hits:,}（{report.trad_hits * 1000 / report.cjk:.1f}/千字）/ "
+            f"简体证据字 {report.simp_hits:,}（{report.simp_hits * 1000 / report.cjk:.1f}/千字）"
+        )
+        print(f"  结论: {report.verdict}")
+        if report.samples:
+            print(f"  样例繁体字: {''.join(report.samples[0])}")
+    return 0
+
+
+def cmd_configs(_args: argparse.Namespace) -> int:
+    print("OpenCC 可用配置:\n  " + ", ".join(available_configs()))
+    print("\n繁简方向组合:")
+    for source, target in sorted(CONFIG_MATRIX):
+        print(f"  {source} -> {target}: {CONFIG_MATRIX[(source, target)]}")
+    print("\n目标语:")
+    for code, name in TARGET_NAMES.items():
+        print(f"  {code}: {name}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="novel",
+        description="中文小说文本工具：繁简转换（保持编码/换行）、文本体检",
+    )
+    parser.add_argument("--version", action="version", version=f"novel-tools {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("configs", help="列出可用的转换配置").set_defaults(func=cmd_configs)
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("inputs", nargs="+", help="文件或目录（目录默认只取一层）")
+    common.add_argument("-r", "--recursive", action="store_true", help="目录递归查找")
+    common.add_argument("--encoding", default="auto", help="输入编码，默认 auto（utf-8 / gb18030 / big5）")
+
+    p_detect = sub.add_parser("detect", parents=[common], help="文本体检：编码、繁简倾向、章节数")
+    p_detect.add_argument("--json", action="store_true", help="输出 JSON")
+    p_detect.set_defaults(func=cmd_detect)
+
+    p_conv = sub.add_parser("convert", parents=[common], help="繁简 / 地区用字转换")
+    p_conv.add_argument("--to", default="s", help="目标语: s/t/tw/hk/jp/sp（默认 s）")
+    p_conv.add_argument("--from", dest="from_mode", default="auto", choices=sorted(SOURCE_ALIASES), help="源语，默认 auto")
+    p_conv.add_argument("--config", help="直接指定 OpenCC 配置，如 t2s、s2twp，覆盖 --from/--to")
+    p_conv.add_argument("-o", "--out", help="输出文件或目录")
+    p_conv.add_argument("--in-place", action="store_true", help="原地覆盖（谨慎）")
+    p_conv.add_argument("--protect", help="保护词表文件，一行一词，转换时原样保留")
+    p_conv.add_argument("--eol", default="keep", choices=("keep", "lf", "crlf"), help="换行风格，默认保持")
+    p_conv.add_argument("--bom", default="keep", choices=("keep", "yes", "no"), help="BOM，默认保持")
+    p_conv.add_argument("--dry-run", action="store_true", help="只预览变化，不写文件")
+    p_conv.add_argument("--force", action="store_true", help="允许覆盖已存在的输出文件")
+    p_conv.set_defaults(func=cmd_convert)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except ValueError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 2
+    except KeyError as exc:
+        print(f"未知参数: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
