@@ -59,7 +59,7 @@
 
 ### 7. 文档：Markdown + 脚本校验
 
-- `README.md` 面向使用者，`docs/ARCHITECTURE.md` / `docs/TECH-STACK.md` / `docs/CODE-MAP.md` 面向维护者。
+- `README.md` 面向使用者，`docs/ARCHITECTURE.md` / `docs/TECH-STACK.md` / `docs/CODE-MAP.md` / `docs/TEST-PLAN.md` 面向维护者。
 - `scripts/check_docs.py` 把「文档里写的文件、符号、命令行参数」与真实代码对照，纳入 `tests/test_docs_consistency.py`。
 - 不用文档生成器（Sphinx / mkdocs）：本项目符号量小，手写 Markdown 更直观；一致性靠脚本而不是靠工具链。
 
@@ -82,7 +82,7 @@
 | 转换 | t2s，18.6 s |
 | 吞吐 | 约 1.8 μs/字符（含读盘、写盘） |
 | 内存 | 与文件同量级（几十 MB） |
-| 测试 | 114 个用例（unittest 风格），pytest 约 0.5 s，行覆盖率 100% |
+| 测试 | 114 个用例（unittest 风格），pytest 运行约 1–2 s，行覆盖率 100% |
 
 
 

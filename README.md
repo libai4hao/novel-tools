@@ -13,6 +13,7 @@
 - [项目架构](docs/ARCHITECTURE.md)：分层、数据流、关键决策与扩展点
 - [技术选型](docs/TECH-STACK.md)：转换引擎、CLI、打包等取舍与实测数据
 - [代码地图](docs/CODE-MAP.md)：符号级索引、调用链、测试地图
+- [测试计划与执行记录](docs/TEST-PLAN.md)：用例清单、覆盖范围、大文件验收与 CI 结果
 
 ## 安装
 

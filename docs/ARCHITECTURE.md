@@ -116,7 +116,7 @@
 
 ## 文档与代码的一致性
 
-`docs/CODE-MAP.md` 是符号级索引，`scripts/check_docs.py` 会解析它并与 AST / argparse 对照，`tests/test_docs_consistency.py` 把这项检查纳入测试。文档改动后跑一次测试即可发现失效链接或过时参数。
+`docs/CODE-MAP.md` 是符号级索引，`scripts/check_docs.py` 会解析它并与 AST / argparse 对照，`tests/test_docs_consistency.py` 把这项检查纳入测试；`docs/TEST-PLAN.md` 记录用例清单、大文件验收与 CI 结果。文档改动后跑一次测试即可发现失效链接或过时参数。
 
 
 

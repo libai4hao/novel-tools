@@ -12,6 +12,7 @@ novel-tools/
 ├─ docs/
 │  ├─ ARCHITECTURE.md        # 分层、数据流、关键决策
 │  ├─ TECH-STACK.md          # 技术选型与取舍
+│  ├─ TEST-PLAN.md           # 测试计划、用例与执行记录
 │  └─ CODE-MAP.md            # 本文件
 ├─ scripts/
 │  └─ check_docs.py          # 文档 ↔ 代码一致性检查
@@ -124,10 +125,10 @@ novel-tools/
 
 | 测试文件 | 覆盖对象 |
 | --- | --- |
-| `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节）、混合 EOL、UTF-16 BOM、GB18030 + CRLF 往返、BOM 与 GB18030 冲突 |
+| `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节）、混合 EOL、UTF-16 LE/BE 读回、GB18030 + CRLF 往返、BOM 与 GB18030 冲突、原子写故障注入 / 并发覆盖 / 不覆盖抢占 / 替换重试 |
 | `tests/test_convert.py` | 词级转换与一对多、异体往返、保护词最长匹配 / 边界 / 正则元字符、方向矩阵、非法配置、采样窗口 |
 | `tests/test_detect.py` | 判定阈值全分支、章节正则变体、缩进段、空文本 / 英文文本、词典解析容错、JSON 结构 |
-| `tests/test_cli.py` | 三个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、覆盖策略、GB18030、混合换行、批量失败、parser 校验、`--version` |
+| `tests/test_cli.py` | 三个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名、`--in-place`/`-o` 互斥、输入去重、GB18030、混合换行、批量失败、大样本保护词、parser 校验、`--version` |
 | `tests/test_docs_consistency.py` | 本文件的路径/符号、README 与 docs 的链接和 CLI 参数、检查器负例 |
 
 ## 外部数据
@@ -143,10 +144,10 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 全绿 |
-| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 100% |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 114 用例全绿 |
+| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 489 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
-| CI | `.github/workflows/tests.yml` | Python 3.9–3.13 × Ubuntu/Windows（3.9 固定 ubuntu-22.04） |
+| CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
 
 ## 一致性检查
 

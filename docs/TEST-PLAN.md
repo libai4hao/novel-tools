@@ -1,0 +1,263 @@
+# novel-tools 测试计划与执行记录
+
+| 项 | 值 |
+|---|---|
+| 项目版本 | `0.1.0` |
+| 文档版本 | `1.1`（2026-11-22） |
+| 依据 | 仓库 `main` 源码、`README.md`、`docs/ARCHITECTURE.md`、`docs/TECH-STACK.md`、`docs/CODE-MAP.md`、`tests/`、CI 配置，以及 30 MB 级小说样本 |
+| 测试类型 | 单元测试、CLI 集成测试、编码/文件往返、大文件验收、文档一致性检查、并发与故障注入 |
+
+> 本文只记录在本仓库当前代码上实际执行过的结果。未执行或环境阻塞的项目明确标注，不记为通过。
+
+## 0 复核说明（相对 1.0）
+
+上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
+
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 114 个用例全部通过。
+- 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
+- 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
+- 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
+
+## 1 测试目标与范围
+
+验证繁简及地区用字转换前后，能否正确识别文本、完成转换，并保持原文件的编码、BOM、换行和排版；同时验证 CLI 参数、批处理、输出命名、覆盖策略与文档索引的一致性。
+
+| 模块 | 测试范围 | 对应代码 / 测试 |
+|---|---|---|
+| 编码处理 | UTF-8、BOM、GB18030、Big5/Shift-JIS 候选、UTF-16、解码失败、编码别名 | `encoding.py` / `tests/test_encoding.py` |
+| 换行与写入 | LF、CRLF、CR、混合换行、BOM 重写、原子写、并发写、禁止覆盖 | `encoding.py` / `tests/test_encoding.py` |
+| 繁简转换 | 通用繁简、台湾/香港配置、短语上下文、一对多字形 | `convert.py` / `tests/test_convert.py` |
+| 专名保护 | 注释/空行、重复词、长词优先、正则元字符、词边界 | `convert.py` / `tests/test_convert.py` |
+| 文本体检 | 繁简证据字、混合/中性文本、章节标记、全角缩进、JSON 字段 | `detect.py` / `tests/test_detect.py` |
+| CLI | 文件/目录/递归、多文件输出、默认命名、`--force`、`--in-place`、`--dry-run`、退出码 | `cli.py` / `tests/test_cli.py` |
+| 文档一致性 | 符号索引、模块登记、CLI 参数、子命令、Markdown 链接 | `scripts/check_docs.py` / `tests/test_docs_consistency.py` |
+
+不在当前版本范围：EPUB/PDF 转换、自动分章、版面重排、乱码修复。
+
+## 2 测试环境
+
+### 2.1 本地实测环境
+
+- Windows，Python 3.13.18，pwsh 7.6.4。
+- 运行依赖 `opencc-python-reimplemented 0.1.7`；开发依赖 `pytest 9.2.0`、`coverage 7.17.4`。
+
+### 2.2 CI 矩阵
+
+`.github/workflows/tests.yml` 覆盖 10 组：Python 3.10 / 3.11 / 3.12 / 3.13 × Ubuntu + Windows，以及 Python 3.9 × Ubuntu 22.04 + Windows（`ubuntu-latest` 已无 3.9 构建，故固定 22.04）。
+
+### 2.3 安装
+
+在项目根目录：
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+## 3 执行方式
+
+```powershell
+python -m pytest -q                              # 全量
+python -m coverage run -m pytest -q; python -m coverage report
+python scripts/check_docs.py                     # 文档一致性
+python -m compileall -q src tests scripts        # 语法编译
+```
+
+覆盖率配置在 `pyproject.toml`：只统计 `src/novel_tools`，`fail_under = 95`。
+
+## 4 用例与验收标准
+
+### 4.1 编码与文件读写
+
+| ID | 场景 | 预期结果 | 自动化落点 |
+|---|---|---|---|
+| ENC-001 | UTF-8 无 BOM | 识别为 UTF-8，BOM=false | `test_utf8_without_bom` |
+| ENC-002 | UTF-8 BOM | 识别 BOM，返回文本不含 BOM 字符 | `test_utf8_with_bom` |
+| ENC-003 | GB18030 | 自动识别或按 `--encoding` 解码 | `test_gb18030` |
+| ENC-004 | 采样末尾截断多字节字符 | 不误判编码 | `test_truncated_sample_still_utf8` |
+| ENC-005 | 非法字节 / 错误编码 | 报错并提示 `--encoding`，不静默丢数据 | `test_decode_failure_message` |
+| ENC-006 | 别名 `utf8`、`gbk` | 规范化为内部编码名 | `test_explicit_encoding_aliases` |
+| ENC-007 | 空文件 | 空文本、0 行、默认 LF | `test_empty_file` |
+| ENC-008 | BOM + CRLF 重写 | 输出字节符合指定 BOM 与换行 | `test_bom_and_eol_rewrite` |
+| ENC-009 | GB18030 往返 | 编码、内容、CRLF 保持 | `test_preserve_gb18030_and_crlf` |
+| ENC-010 | GB18030 请求 BOM | 明确报错，不静默忽略 | `test_bom_rejected_for_gb18030` |
+| ENC-011 | UTF-16 LE/BE 带 BOM 读回 | 解码正确，BOM 与换行往返一致 | `test_utf16_le_roundtrip`、`test_bom_for_utf16` |
+| ENC-012 | 显式 `utf8` + BOM | 先归一别名再判 BOM，BOM 被剥离 | `test_explicit_utf8_with_bom` |
+
+### 4.2 换行、原子写入与覆盖策略
+
+| ID | 场景 | 预期结果 | 自动化落点 |
+|---|---|---|---|
+| IO-001 | LF / CRLF / CR | 分别识别并按目标风格写出 | `test_eol_styles`、`test_eol_cr`、`test_eol_lf` |
+| IO-002 | 混合换行 | 默认按原字节保留，不擅自统一 | `test_mixed_eol`、`test_mixed_eol_preserved` |
+| IO-003 | `--eol lf` / `--eol crlf` | 按显式参数统一 | `test_bom_and_eol_rewrite` |
+| IO-004 | 目标已存在且无 `--force` | 写盘前预检，整批拒绝，退出码 2 | `test_no_overwrite`、`test_preflight_refuses_batch_when_target_exists` |
+| IO-005 | `--force` | 覆盖已有目标 | `test_force_overwrites_existing_output` |
+| IO-006 | 原子写正常完成 | 内容完整，不遗留 `.tmp` | `test_overwrite_replaces_atomically` |
+| IO-007 | 写入中途异常 | 目标保持完整，临时文件被清理 | `test_failure_keeps_target_and_cleans_temp` |
+| IO-008 | 两个线程同时写同一目标 | 不因临时文件名冲突产生串写 | `test_concurrent_overwrite_ends_with_complete_file` |
+| IO-009 | `overwrite=False` 并发竞争 | 只有一方成功，另一方拒绝，目标不被写坏 | `test_no_overwrite_is_atomic_under_race` |
+| IO-010 | Windows 替换偶发冲突 | 重试后成功；重试耗尽则报错 | `test_replace_retries_then_succeeds`、`test_replace_retry_exhausted` |
+
+### 4.3 繁简转换与专名保护
+
+| ID | 场景 | 预期结果 |
+|---|---|---|
+| CVT-001 | `t2s` | 繁体按 OpenCC 词典转换 |
+| CVT-002 | `s2t` | 多义字按短语上下文转换 |
+| CVT-003 | `s2tw` | 台湾词汇符合对应配置 |
+| CVT-004 | `tw2sp` | 仅当源语为 `tw` 时支持 |
+| CVT-005 | 不支持的源/目标组合 | 可读错误并列出支持组合 |
+| CVT-006 | 保护词命中 | 原样保留，其余片段照常转换 |
+| CVT-007 | 保护词重叠 | 长词优先，短词不截断长词 |
+| CVT-008 | 保护词含正则元字符 | 按字面匹配，不当正则 |
+| CVT-009 | 空保护词表、重复词 | 无异常、无重复副作用 |
+| CVT-010 | `--dry-run` | 只打印预览，不生成/覆盖文件 |
+
+自动化：`tests/test_convert.py`；CLI 侧 `test_protect_via_cli`、`test_dry_run_does_not_write`、`test_to_sp_from_tw`、`test_to_sp_requires_tw_source`。
+
+### 4.4 文本体检
+
+| ID | 场景 | 预期结果 | 自动化落点 |
+|---|---|---|---|
+| DET-001 | 繁体为主 | 判为偏繁体 | `tests/test_detect.py` |
+| DET-002 | 简体为主 | 判为偏简体 | 同上 |
+| DET-003 | 繁简混合 | 达阈值判为混杂 | 同上 |
+| DET-004 | 中性字形 / 无中文 | 不误判；cjk=0 不做除法 | `test_detect_english_file` |
+| DET-005 | 章节标记 | 统计 `第…章/節/回/話/卷/集/部/篇` | `tests/test_detect.py` |
+| DET-006 | 全角缩进 | 统计两全角空格开头的段落 | 同上 |
+| DET-007 | JSON 输出 | 字段可解析、数值一致 | `test_detect_json`、`test_detect_directory_json_multiple` |
+| DET-008 | 解码失败 | 返回退出码 2，不返回“0 汉字” | `test_detect_decode_failure_returns_2` |
+
+### 4.5 CLI 集成
+
+| ID | 场景 | 预期结果 | 自动化落点 |
+|---|---|---|---|
+| CLI-001 | 单文件转换 | 输出正确，原文件不变 | `test_convert_writes_simplified` |
+| CLI-002 | 默认命名 | 按目标生成 `.simp` / `.trad` / `.tw` / `.hk` | `test_default_output_naming_*` |
+| CLI-003 | `--config` 覆盖方向 | 配置生效，文件名标签跟随配置 | `test_config_overrides_naming_tag` |
+| CLI-004 | `--in-place` | 原路径更新，遵循 BOM/EOL | `test_in_place_with_bom_and_eol` |
+| CLI-005 | 单层目录 | 只处理第一层 | `test_directory_flat_and_recursive` |
+| CLI-006 | `-r` | 处理子目录 | 同上 |
+| CLI-007 | 多输入 | 输出到目录；同名冲突预检报错 | `test_multiple_inputs_into_output_dir`、`test_duplicate_output_names_rejected` |
+| CLI-008 | 空目录 / 不存在路径 | 退出码 2 | `test_empty_directory_errors`、`test_missing_input` |
+| CLI-009 | 批处理部分失败 | 继续处理，最终退出码 2 | `test_batch_continues_after_failure` |
+| CLI-010 | `configs` / `--version` / `--help` | 正常输出 | `test_configs`、`test_version` |
+| CLI-011 | `--in-place` 与 `-o` 同时给出 | 参数互斥，直接报错 | `test_out_and_in_place_are_mutually_exclusive` |
+| CLI-012 | 同一输入重复传入 | 去重后只转换一次 | `test_same_input_twice_is_deduped` |
+
+## 5 大文件验收
+
+### 5.1 样本信息
+
+样本：`我有一扇穿界门.txt`（放在项目外，通过命令行路径传入）。
+
+| 指标 | 实测 |
+|---|---:|
+| 大小 | 30,288,241 bytes（28.89 MiB） |
+| 编码 / BOM / 换行 | UTF-8 / 无 / LF |
+| 字符数 | 10,446,182 |
+| 行数 | 394,933 |
+| 汉字数 | 7,382,644 |
+| 章节标记 | 2,910 |
+| 全角缩进段 | 379,745（`detect` 行首口径；朴素子串计数为 379,748） |
+| SHA-256 | `A82F4028CF8341995D27C00094584264FC9C0C89D1405D25451A2F9B75F41B0A` |
+
+### 5.2 执行命令
+
+```powershell
+novel detect ".\我有一扇穿界门.txt"
+novel convert ".\我有一扇穿界门.txt" -o ".\out\"
+novel convert ".\我有一扇穿界门.txt" --protect ".\protect.txt" -o ".\out\protected\"
+novel detect ".\out\protected\我有一扇穿界门.simp.txt"
+```
+
+保护词表两行有效词：`穿界門`、`妖怪閒者`。
+
+### 5.3 验收标准与结果
+
+| 标准 | 结果 |
+|---|---|
+| 未用 `--in-place` 时源文件不被修改 | 通过（SHA-256 未变） |
+| 默认 `--eol keep` / `--bom keep`，输出编码与源一致 | 通过（UTF-8、无 BOM、LF） |
+| 行数前后一致 | 通过（394,933 → 394,933） |
+| 全角缩进段一致 | 通过（379,748 → 379,748） |
+| 保护词逐项不变 | 通过（`穿界門` 602→602，`妖怪閒者` 4→4） |
+| 输出可重新读取、无替换字符、无截断 | 通过（`detect` 正常解码） |
+| 既有输出无 `--force` 时拒绝覆盖 | 通过（预检拦截，见 IO-004） |
+| 性能可记录 | 普通 `t2s` 18.6–19.2 s；带保护词 20.05 s；未测峰值内存 |
+
+转换后残留繁体证据字 8 个，全部是「吒」（哪吒用字，OpenCC 保留正确），不属于漏转。
+
+### 5.4 字节往返
+
+对样本直接调用 `encoding.read_text()` / `write_text()`，按相同编码/BOM/EOL 写回：
+
+- 源文件与写回文件字节完全相同，SHA-256 一致。
+- 读 0.08 s、写 0.09 s（本机实测，仅作环境记录）。
+
+该结果只证明读写路径字节保真，不代表转换语义正确；语义验收见 5.3 的保护词与残留字检查。
+
+## 6 执行结果
+
+### 6.1 本地
+
+| 检查项 | 结果 |
+|---|---|
+| `python -m pytest -q` | **114 passed**（约 1–2 s） |
+| 覆盖率 | **489 条语句，0 miss，100%**（门槛 95%） |
+| `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
+| `python -m compileall -q src tests scripts` | 通过 |
+| `--version` / `convert --help` / `configs` | 通过 |
+
+### 6.2 CI
+
+run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/45032814665)（commit `4e54147`）：10 组全部 success。
+
+| Python | Ubuntu | Windows |
+|---|---|---|
+| 3.9 | success（ubuntu-22.04） | success |
+| 3.10 | success | success |
+| 3.11 | success | success |
+| 3.12 | success | success |
+| 3.13 | success | success |
+
+## 7 与 1.0 记录的差异
+
+| 项 | 1.0 | 1.1（本次） |
+|---|---|---|
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 114 passed / 0 failed |
+| 覆盖率 | 未验证 | 489 语句 100%，门槛 95% |
+| 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
+| CI | 8 组，无 3.12 | 10 组，含 3.12 |
+| 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
+| 并发写 | 建议补充 | 已有并发覆盖、抢占、替换重试测试（IO-008/009/010） |
+| 同名批量 | 待检查 | 预检报错并列出冲突（CLI-007） |
+| 结论 | 部分通过 | 通过（剩余风险见第 9 节） |
+
+## 8 建议落地情况
+
+| 优先级 | 1.0 建议 | 状态 |
+|---|---|---|
+| P1 | 写临时文件时注入异常 | 已落地：`test_failure_keeps_target_and_cleans_temp` |
+| P1 | 两进程同时写同一目标 | 已落地：唯一临时名 + 原子替换，`test_concurrent_overwrite_ends_with_complete_file` |
+| P1 | `overwrite=False` 并发竞争 | 已落地：`os.link` 原子抢占，`test_no_overwrite_is_atomic_under_race` |
+| P2 | UTF-16 LE/BE 读回 | 已落地：`test_utf16_le_roundtrip` |
+| P2 | 同名输入批量输出 | 已落地：写盘前预检，`test_duplicate_output_names_rejected` |
+| P2 | `--in-place` 与其他参数组合 | 已落地：与 `-o` 互斥，`test_out_and_in_place_are_mutually_exclusive` |
+| P2 | 大文件转换后抽样与专名清单 | 已落地：`test_large_sample_with_protect` + 第 5 节实测 |
+| P3 | Python 3.12 CI | 已落地：矩阵 10 组全绿 |
+
+实现要点：`write_text` 改用 `tempfile.mkstemp` 生成唯一临时文件，`os.link` 做不覆盖抢占，`os.replace` 冲突重试，`finally` 清理；CLI 在批量开始前统一预检重名与已存在目标。
+
+## 9 剩余风险与未覆盖项
+
+- 语义质量只做了保护词与残留字抽样，没有逐章人工校对；OpenCC 词典本身的误转无法由测试发现。
+- 并发测试是线程级（同进程），未做多进程压力测试；非 NTFS/网络盘上硬链接语义未验证。
+- 未测峰值内存；30 MB 样本按“全文读入”设计，更大文件（数百 MB）需重新评估。
+- macOS / Linux 桌面未手工验证，仅由 CI 覆盖命令行路径。
+
+## 10 结论
+
+**通过。** 在当前代码（`4e54147`）上，114 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
