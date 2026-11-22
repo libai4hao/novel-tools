@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import subprocess
 import sys
 import tempfile
@@ -339,6 +340,7 @@ class AtomicWriteTest(unittest.TestCase):
 
     def _start_process(self, target: Path, payload: Path, start_at: float, overwrite: bool):
         src = Path(__file__).resolve().parents[1] / "src"
+        # 子进程输出与父进程解码都必须钉死 UTF-8，否则受 locale（GBK）影响 reader 线程解码崩溃
         return subprocess.Popen(
             [
                 sys.executable,
@@ -353,6 +355,9 @@ class AtomicWriteTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
 
     def test_multiprocess_overwrite_ends_with_one_complete_file(self):

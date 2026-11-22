@@ -57,6 +57,11 @@ class VerdictTest(unittest.TestCase):
 
 
 class AnalyzeTest(unittest.TestCase):
+    def test_sample_is_plain_string(self):
+        report = analyze("memory", "門門，酒館。走進。")
+        self.assertIsInstance(report.sample, str)
+        self.assertEqual(report.sample, "門館進")
+
     def test_traditional_fixture(self):
         report = analyze(FIXTURE, FIXTURE.read_text(encoding="utf-8"))
         self.assertEqual(report.encoding, "utf-8")
@@ -65,7 +70,7 @@ class AnalyzeTest(unittest.TestCase):
         self.assertGreater(report.trad_hits, report.simp_hits)
         self.assertIn("繁", report.verdict)
         self.assertGreaterEqual(report.indent_paragraphs, 3)
-        self.assertTrue(report.samples)
+        self.assertTrue(report.sample)
 
     def test_simplified_text(self):
         text = "他走进酒馆，点了一碗面，看着窗外的风景，心里想着明天的路程。"

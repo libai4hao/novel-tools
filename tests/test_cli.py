@@ -315,6 +315,32 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("✗", output)
 
+    def test_suggest_failure_does_not_print_no_candidates(self):
+        path = self.dir / "broken.txt"
+        path.write_bytes(b"\xff\xfe\x00\x00bad")
+        code, output = run_cli(["suggest", str(path), "--encoding", "utf-8"])
+        self.assertEqual(code, 2)
+        self.assertIn("✗", output)
+        self.assertNotIn("未发现", output)
+
+    def test_missing_protect_file_clean_error(self):
+        code, output = run_cli(
+            ["convert", str(FIXTURE), "--to", "s", "--protect", str(self.dir / "nope.txt")]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("错误:", output)
+        self.assertNotIn("Traceback", output)
+
+    def test_suggest_rejects_non_positive_top(self):
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+            main(["suggest", str(FIXTURE), "--top", "0"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_suggest_rejects_negative_min_count(self):
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+            main(["suggest", str(FIXTURE), "--min-count", "-1"])
+        self.assertEqual(ctx.exception.code, 2)
+
     # ---------- detect ----------
 
     def test_detect_json(self):

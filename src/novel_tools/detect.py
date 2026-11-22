@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,7 +59,7 @@ class Report:
     trad_hits: int
     simp_hits: int
     verdict: str
-    samples: list[str] = field(default_factory=list)
+    sample: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -99,7 +99,7 @@ def _verdict(cjk: int, trad: int, simp: int) -> str:
     return "偏简体（含少量繁体字）"
 
 
-def analyze(path: str | Path, text: str, meta=None, max_samples: int = 3) -> Report:
+def analyze(path: str | Path, text: str, meta=None) -> Report:
     from .encoding import TextMeta
 
     if meta is None:
@@ -114,20 +114,17 @@ def analyze(path: str | Path, text: str, meta=None, max_samples: int = 3) -> Rep
     trad_only, simp_only = char_sets()
     cjk = 0
     trad = simp = 0
-    samples: list[str] = []
-    sample_line = ""
+    sample = ""
     for ch in text:
         code = ord(ch)
         if 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
             cjk += 1
         if ch in trad_only:
             trad += 1
-            if len(samples) < max_samples and ch not in sample_line:
-                sample_line += ch
+            if ch not in sample:
+                sample += ch
         elif ch in simp_only:
             simp += 1
-    if sample_line:
-        samples.append(sample_line)
 
     return Report(
         path=str(path),
@@ -143,5 +140,5 @@ def analyze(path: str | Path, text: str, meta=None, max_samples: int = 3) -> Rep
         trad_hits=trad,
         simp_hits=simp,
         verdict=_verdict(cjk, trad, simp),
-        samples=samples,
+        sample=sample,
     )
