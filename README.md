@@ -31,11 +31,33 @@ pip install -e .
 
 ## 用法
 
-### 1. 先体检，再转换
+最短三步，前两条就够日常使用：
 
 ```powershell
-novel detect 我有一扇穿界门.txt
+novel detect 书.txt          # 1. 体检：编码、换行、繁简倾向
+novel convert 书.txt         # 2. 繁转简，写出 书.simp.txt（UTF-8）
+novel suggest 书.simp.txt    # 3. 查残留专名，确认后加入保护词表
 ```
+
+`convert` 的 `--to` 默认就是 `s`；不写 `-o` 时输出放在原文件同目录、加 `.simp` / `.trad` / `.tw` 后缀，原文件不动。
+
+### 按场景查命令
+
+| 我要 | 命令 |
+| --- | --- |
+| 繁转简（默认） | `novel convert 书.txt` |
+| 转繁体 / 台湾正体 / 香港繁体 | `novel convert 书.txt --to t`（或 `--to tw` / `--to hk`） |
+| 换输出目录 | `novel convert 书.txt -o out\` |
+| 整个目录（含子目录） | `novel convert 小说 -r -o out\` |
+| 保留源编码（如 GB18030） | `novel convert 书.txt --output-encoding keep` |
+| 保护专名 | `novel convert 书.txt --protect protect.txt` |
+| 只看改哪些行 | `novel convert 书.txt --dry-run` |
+| 原地覆盖 | `novel convert 书.txt --in-place` |
+| 机器可读体检 | `novel detect 书.txt --json` |
+
+### 体检输出
+
+样本 `我有一扇穿界门.txt` 的实际结果：
 
 ```
   编码 utf-8 / 换行 lf / 体积 28.89 MiB
@@ -47,50 +69,16 @@ novel detect 我有一扇穿界门.txt
 ```
 
 繁简判断用 OpenCC 的两张字形表取「只此一家」的证据字算命中率，不靠关键词猜。
-`--json` 输出机器可读结果，方便批量脚本。
 
-### 2. 繁转简
+### 几条默认规则
 
-```powershell
-novel convert 我有一扇穿界门.txt --to s -o out\
-```
+- 源语 `--from` 默认 `auto`，只在简体 / 繁体之间判方向；已知是台湾正体时写 `--from tw`。`sp`（简体含大陆词汇）必须配合 `--from tw`。
+- 保护词表一行一词，`#` 开头为注释。转换按保护词切片，只转普通片段，不干扰 OpenCC 的上下文判断。
+- 默认拒绝覆盖已有输出，`--force` 才覆盖；`--in-place` 时自动允许。
+- 输入超过 120 MiB 会提示预计内存（约 15 倍）与耗时，`--strict-memory` 改为直接中止。
+- 输出默认 UTF-8；要原样保留编码用 `--output-encoding keep`。换编码时默认不沿用源 BOM，同编码时 `--bom keep` 才生效。
 
-规则：
-
-- 目标语 `--to`：`s` 简体、`t` 通用繁体、`tw` 台湾正体、`hk` 香港繁体；`sp`（简体含大陆词汇）需配合 `--from tw`
-- 源语 `--from` 默认 `auto`，只在简体 / 繁体之间判方向；已知源文本是台湾正体时显式写 `--from tw`
-- 不给 `-o` 时，输出为同目录下的 `原名.simp.txt`（标签随 `--to` 变化，如 `.simp` / `.trad` / `.tw`），不会覆盖原文件
-- 输出默认转成 **UTF-8**；要保留源文件编码（如 GB18030）用 `--output-encoding keep`
-- `--in-place` 原地覆盖；`--dry-run` 只打印前几行变化对照
-
-### 3. 保护专有名词
-
-小说里的人名、地名、功法名容易被误转（比如「乾」被转成「干」）。写一个词表：
-
-```text
-# 一行一词，# 为注释
-穿界門
-妖怪閒者
-```
-
-```powershell
-novel convert 我有一扇穿界门.txt --to s --protect protect.txt -o out\
-```
-
-实现方式是「按保护词切片，只转换普通片段」，不是占位符替换，因此不会干扰 OpenCC 的上下文判断。
-
-### 4. 找保护词候选
-
-转换后仍残留的繁体字通常是 OpenCC 不认识的专名。`suggest` 会扫描这些证据字，统计周围的 2–4 字片段并按频率排序：
-
-```powershell
-novel suggest out\我有一扇穿界门.simp.txt --top 20
-novel suggest out\我有一扇穿界门.simp.txt --plain > protect-suggest.txt
-```
-
-输出形如 `602	穿界門`。候选可能带上下文，需要人工裁掉多余字符后再放进保护词表；已被 OpenCC 正确转换的专名不会出现在候选里。
-
-### 5. 其它常用参数
+### 全部参数
 
 | 参数 | 作用 |
 | --- | --- |
