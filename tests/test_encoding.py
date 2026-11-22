@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import subprocess
 import sys
 import tempfile
@@ -255,6 +256,81 @@ class AtomicWriteTest(unittest.TestCase):
                 results.append("exists")
 
         with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
+            list(pool.map(writer, payloads))
+
+        self.assertEqual(results.count("ok"), 1, results)
+        self.assertIn(target.read_text(encoding="utf-8"), payloads)
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_no_overwrite_falls_back_when_link_unsupported(self):
+        target = self.dir / "fat32.txt"
+        with patch(
+            "novel_tools.encoding.os.link",
+            side_effect=OSError(errno.EPERM, "operation not permitted"),
+        ):
+            write_text(target, "回退写入", "utf-8", overwrite=False)
+
+        self.assertEqual(target.read_text(encoding="utf-8"), "回退写入")
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_link_error_other_than_unsupported_is_reraised(self):
+        target = self.dir / "link-io-error.txt"
+        with patch(
+            "novel_tools.encoding.os.link",
+            side_effect=OSError(errno.EIO, "i/o error"),
+        ):
+            with self.assertRaises(OSError):
+                write_text(target, "新稿", "utf-8", overwrite=False)
+
+        self.assertFalse(target.exists())
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_fallback_still_refuses_existing_target(self):
+        target = self.dir / "fat32-exists.txt"
+        target.write_text("旧稿", encoding="utf-8")
+        with patch(
+            "novel_tools.encoding.os.link",
+            side_effect=OSError(errno.EPERM, "operation not permitted"),
+        ):
+            with self.assertRaises(FileExistsError):
+                write_text(target, "新稿", "utf-8", overwrite=False)
+
+        self.assertEqual(target.read_text(encoding="utf-8"), "旧稿")
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_fallback_removes_placeholder_when_replace_fails(self):
+        target = self.dir / "fat32-fail.txt"
+        with patch(
+            "novel_tools.encoding.os.link",
+            side_effect=OSError(errno.EPERM, "operation not permitted"),
+        ), patch(
+            "novel_tools.encoding.os.replace",
+            side_effect=OSError(errno.EIO, "disk full"),
+        ):
+            with self.assertRaises(OSError):
+                write_text(target, "新稿", "utf-8", overwrite=False)
+
+        self.assertFalse(target.exists())
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_fallback_exclusive_claim_under_race(self):
+        target = self.dir / "fat32-race.txt"
+        payloads = [f"{i}-" + "戊" * 150_000 for i in range(4)]
+        barrier = threading.Barrier(len(payloads))
+        results: list[str] = []
+
+        def writer(text: str) -> None:
+            barrier.wait()
+            try:
+                write_text(target, text, "utf-8", overwrite=False)
+                results.append("ok")
+            except FileExistsError:
+                results.append("exists")
+
+        with patch(
+            "novel_tools.encoding.os.link",
+            side_effect=OSError(errno.EPERM, "operation not permitted"),
+        ), ThreadPoolExecutor(max_workers=len(payloads)) as pool:
             list(pool.map(writer, payloads))
 
         self.assertEqual(results.count("ok"), 1, results)

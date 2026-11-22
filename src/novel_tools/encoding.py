@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import tempfile
 import time
@@ -211,6 +212,53 @@ def _replace_with_retry(src: Path, dst: Path, attempts: int = 20, delay: float =
             time.sleep(delay)
 
 
+# 常见于 FAT32 / SMB / 部分容器卷：不支持硬链接，或不允许创建
+LINK_UNSUPPORTED_ERRNOS = frozenset(
+    code
+    for code in (
+        errno.EPERM,
+        errno.EACCES,
+        errno.EXDEV,
+        errno.ENOSYS,
+        errno.EINVAL,
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOTSUP", None),
+    )
+    if code is not None
+)
+
+
+def _exists_error(path: Path) -> FileExistsError:
+    return FileExistsError(f"{path} 已存在，使用 --force 覆盖")
+
+
+def _claim_target(tmp: Path, path: Path) -> None:
+    """不覆盖模式：优先硬链接原子抢占。
+
+    文件系统不支持硬链接时，退化为 `O_CREAT|O_EXCL` 原子占位，再用临时文件替换占位符。
+    占位期间目标是一个空文件，但只有抢占成功的一方会继续写；替换失败会删掉占位符。
+    """
+    try:
+        os.link(tmp, path)  # 目标已存在时原子失败
+        return
+    except FileExistsError as exc:
+        raise _exists_error(path) from exc
+    except OSError as exc:
+        if exc.errno not in LINK_UNSUPPORTED_ERRNOS:
+            raise
+
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0))
+    except FileExistsError as exc:
+        raise _exists_error(path) from exc
+    try:
+        os.close(fd)
+        _replace_with_retry(tmp, path)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def write_text(
     path: str | Path,
     text: str,
@@ -222,12 +270,12 @@ def write_text(
     """全量写出，原子替换。
 
     - 临时文件名随机（`.<目标名>.<随机>.tmp`），多进程写同一目标不会串写；
-    - `overwrite=False` 用硬链接原子抢占，避免「先检查再写」的竞态；
+    - `overwrite=False` 用硬链接原子抢占，文件系统不支持硬链接时退化为 `O_EXCL` 占位；
     - 任何异常都会删除临时文件，原目标保持原状。
     """
     path = Path(path)
     if path.exists() and not overwrite:
-        raise FileExistsError(f"{path} 已存在，使用 --force 覆盖")
+        raise _exists_error(path)
     data = encode_text(text, encoding, bom, eol)
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -241,10 +289,7 @@ def write_text(
         if overwrite:
             _replace_with_retry(tmp, path)
         else:
-            try:
-                os.link(tmp, path)  # 目标已存在时原子失败
-            except FileExistsError as exc:
-                raise FileExistsError(f"{path} 已存在，使用 --force 覆盖") from exc
+            _claim_target(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
     return path

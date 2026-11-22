@@ -44,7 +44,10 @@ novel-tools/
 | `sniff_eol(raw)` | 按字节统计 CRLF / LF / CR，返回 `crlf`/`lf`/`cr`/`mixed` |
 | `sniff_eol_text(text)` | 按解码文本判断换行（UTF-16 在字节层看不到 CRLF） |
 | `read_text(path, encoding)` | 读全文并返回 `(text, TextMeta)`；解码失败抛 `ValueError` |
-| `write_text(path, text, encoding, bom, eol, overwrite)` | 唯一临时文件 + 原子替换；不覆盖时用硬链接原子抢占；异常清理临时文件 |
+| `write_text(path, text, encoding, bom, eol, overwrite)` | 唯一临时文件 + 原子替换；不覆盖时硬链接抢占，不支持硬链接的文件系统降级为 `O_EXCL` 占位；异常清理临时文件 |
+| `_claim_target(tmp, path)` | `overwrite=False` 的抢占逻辑：`os.link` → 失败按 errno 回退 `O_CREAT\|O_EXCL` → `os.replace` |
+| `LINK_UNSUPPORTED_ERRNOS` | 触发降级的 errno 集合（EPERM/EACCES/EXDEV/ENOSYS/EINVAL/EOPNOTSUPP） |
+| `_exists_error(path)` | 统一的“目标已存在”报错文案 |
 | `encode_text(text, encoding, bom, eol)` | 纯函数：换行归一化 + 编码 + BOM 前缀 |
 | `TextMeta` | 编码 / BOM / EOL / 体积 / 行数 的载体，`as_dict()` 供 JSON 输出 |
 | `_replace_with_retry(src, dst)` | Windows 并发替换偶发 `PermissionError` 时短暂重试 |
@@ -145,7 +148,7 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 116 用例全绿 |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 121 用例全绿 |
 | 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 489 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
 | CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
