@@ -287,6 +287,34 @@ class CliTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 0)
         self.assertIn("--strict-memory", buf.getvalue())
 
+    # ---------- suggest ----------
+
+    def test_suggest_plain_output(self):
+        src = self._write("book.txt", "穿界門。穿界門。")
+        code, output = run_cli(["suggest", str(src), "--plain"])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.strip(), "穿界門")
+
+    def test_suggest_table_has_counts(self):
+        src = self._write("book.txt", "穿界門。穿界門。")
+        code, output = run_cli(["suggest", str(src)])
+        self.assertEqual(code, 0)
+        self.assertIn("2\t穿界門", output)
+        self.assertIn("# 1 个候选", output)
+
+    def test_suggest_without_candidates(self):
+        src = self._write("plain.txt", "这全是简体文本。")
+        code, output = run_cli(["suggest", str(src)])
+        self.assertEqual(code, 0)
+        self.assertIn("未发现", output)
+
+    def test_suggest_decode_failure_returns_2(self):
+        path = self.dir / "broken.txt"
+        path.write_bytes(b"\xff\xfe\x00\x00bad")
+        code, output = run_cli(["suggest", str(path), "--encoding", "utf-8"])
+        self.assertEqual(code, 2)
+        self.assertIn("✗", output)
+
     # ---------- detect ----------
 
     def test_detect_json(self):

@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 129 个用例全部通过。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 139 个用例全部通过。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -151,6 +151,15 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-012 | 同一输入重复传入 | 去重后只转换一次 | `test_same_input_twice_is_deduped` |
 | CLI-013 | 输入超过 120 MiB | 默认提示预计内存/耗时并继续；`--strict-memory` 报错且不产出文件 | `test_large_input_warns_but_continues`、`test_strict_memory_aborts_before_writing` |
 
+### 4.6 保护词候选
+
+| ID | 场景 | 预期结果 | 自动化落点 |
+|---|---|---|---|
+| SUG-001 | 残留证据字上下文 | 提取 2–4 字片段并计数 | `suggest_candidates` 用例 |
+| SUG-002 | 同次数长短片段重叠 | 只保留长片段（穿界門 不拆成 界門） | `test_longer_candidate_suppresses_equal_count_substring` |
+| SUG-003 | 标点 / 虚词边界 | 不跨标点拼词，两端虚词被过滤 | `test_window_stops_at_punctuation` |
+| SUG-004 | `--plain` / 无候选 | 纯词表可直接保存；无候选给出说明且退出码 0 | `test_suggest_plain_output`、`test_suggest_without_candidates` |
+
 ## 5 大文件验收
 
 ### 5.1 样本信息
@@ -231,8 +240,8 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **129 passed**（约 5 s） |
-| 覆盖率 | **538 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pytest -q` | **139 passed**（约 5 s） |
+| 覆盖率 | **607 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
@@ -253,8 +262,8 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 | 项 | 1.0 | 1.1（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 129 passed / 0 failed |
-| 覆盖率 | 未验证 | 538 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 139 passed / 0 failed |
+| 覆盖率 | 未验证 | 607 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
@@ -286,4 +295,4 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 ## 10 结论
 
-**通过。** 在当前 `main` 上，129 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
+**通过。** 在当前 `main` 上，138 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。

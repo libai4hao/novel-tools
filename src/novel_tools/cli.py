@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 from . import __version__
@@ -23,6 +24,7 @@ from .convert import (
 from .detect import analyze
 from .encoding import read_text, sniff_encoding, write_text
 from .memory import check_file_size
+from .suggest import collect_candidates, rank_candidates
 
 TEXT_SUFFIXES = (".txt", ".md", ".text")
 TAG = {"s": "simp", "sp": "simp", "t": "trad", "tw": "tw", "hk": "hk"}
@@ -225,6 +227,34 @@ def cmd_configs(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_suggest(args: argparse.Namespace) -> int:
+    files = _expand(args.inputs, args.recursive)
+    counter: Counter[str] = Counter()
+    failures = 0
+    for src in files:
+        try:
+            text, _ = read_text(src, args.encoding)
+        except ValueError as exc:
+            print(f"✗ {src.name}: {exc}", file=sys.stderr)
+            failures += 1
+            continue
+        counter.update(collect_candidates(text))
+
+    rows = rank_candidates(counter, args.min_count, args.top)
+    if not rows:
+        print("# 未发现残留繁体证据字候选：文件可能已完全转换，或专名已被 OpenCC 改写。")
+        return 2 if failures else 0
+
+    if args.plain:
+        for word, _count in rows:
+            print(word)
+    else:
+        print(f"# {len(rows)} 个候选（次数 / 词）；勾选后删掉次数列，即可作为 --protect 词表")
+        for word, count in rows:
+            print(f"{count}\t{word}")
+    return 2 if failures else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="novel",
@@ -266,6 +296,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="输入超过 120 MiB 时直接报错（默认只提示内存与耗时）",
     )
     p_conv.set_defaults(func=cmd_convert)
+
+    p_sug = sub.add_parser("suggest", parents=[common], help="扫描残留繁体字，给出保护词候选")
+    p_sug.add_argument("--min-count", type=int, default=2, help="最少出现次数，默认 2")
+    p_sug.add_argument("--top", type=int, default=20, help="最多输出多少个候选，默认 20")
+    p_sug.add_argument("--plain", action="store_true", help="只输出词，一行一个，可直接存为保护词表")
+    p_sug.set_defaults(func=cmd_suggest)
     return parser
 
 

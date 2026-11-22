@@ -28,7 +28,7 @@
 三条边界：
 
 - **cli 不碰字符**：只做参数解析、文件展开、输出路径决策、结果汇总。
-- **convert / detect 不碰 IO**：接收 `text`，返回 `str` 或 `Report`，便于单测和复用。
+- **convert / detect / suggest 不碰 IO**：接收 `text`，返回 `str`、`Report` 或候选列表，便于单测和复用。
 - **encoding 是唯一的 IO 层**：所有字节读写、编码嗅探集中在这里，保证「一次只在一个地方处理 BOM 和换行」。
 
 ## 数据流
@@ -93,12 +93,12 @@
 | 层级 | 范围 | 位置 |
 | --- | --- | --- |
 | 单元 | 编码嗅探、BOM/EOL 往返、转换与保护词边界、体检判定分支 | `tests/test_encoding.py`、`tests/test_convert.py`、`tests/test_detect.py` |
-| 端到端 | CLI 三个子命令：批处理、命名、覆盖策略、GB18030、混合换行、JSON、退出码 | `tests/test_cli.py` |
+| 端到端 | CLI 四个子命令：批处理、命名、覆盖策略、GB18030、混合换行、JSON、大文件预检、候选、退出码 | `tests/test_cli.py` |
 | 并发与故障 | 唯一临时文件、替换失败回滚、并发覆盖、`overwrite=False` 抢占 | `tests/test_encoding.py` |
 | 负例 | 非法字节、BOM 冲突、不支持方向、伪造符号/参数 | 同上 + `tests/test_docs_consistency.py` |
 | 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接 | `scripts/check_docs.py` |
 
-- 行覆盖率 100%（538 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
+- 行覆盖率 100%（607 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
 - `unittest` 与 `pytest` 两种入口都能跑；CI 用 pytest，本地可用 unittest，不锁定工具。
 - 大文件不在单测里造 30 MB 数据，避免测试时长膨胀；真实小说作为手动验收样本。
 
