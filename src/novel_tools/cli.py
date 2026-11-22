@@ -24,7 +24,20 @@ from .detect import analyze
 from .encoding import read_text, sniff_encoding, write_text
 
 TEXT_SUFFIXES = (".txt", ".md", ".text")
-TAG = {"s": "simp", "sp": "simp", "t": "trad", "tw": "tw", "hk": "hk", "jp": "jp"}
+TAG = {"s": "simp", "sp": "simp", "t": "trad", "tw": "tw", "hk": "hk"}
+# --config 直接指定配置时，输出标签跟随配置而不是 --to 的默认值
+CONFIG_TAGS = {
+    "t2s": "simp",
+    "tw2s": "simp",
+    "tw2sp": "simp",
+    "hk2s": "simp",
+    "s2t": "trad",
+    "s2tw": "tw",
+    "s2twp": "tw",
+    "t2tw": "tw",
+    "s2hk": "hk",
+    "t2hk": "hk",
+}
 
 
 def _expand(inputs: list[str], recursive: bool) -> list[Path]:
@@ -45,8 +58,8 @@ def _expand(inputs: list[str], recursive: bool) -> list[Path]:
     return files
 
 
-def _out_path(src: Path, out: str | None, target: str, multi: bool) -> Path:
-    tag = TAG.get(target, target)
+def _out_path(src: Path, out: str | None, target: str, multi: bool, config: str | None = None) -> Path:
+    tag = CONFIG_TAGS.get(config or "", TAG.get(target, target))
     default = src.with_name(f"{src.stem}.{tag}{src.suffix}")
     if not out:
         return default
@@ -56,6 +69,10 @@ def _out_path(src: Path, out: str | None, target: str, multi: bool) -> Path:
         out_path.mkdir(parents=True, exist_ok=True)
         return out_path / default.name
     return out_path
+
+
+def _per_k(hits: int, cjk: int) -> float:
+    return hits * 1000 / cjk if cjk else 0.0
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
@@ -84,7 +101,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
         converted = convert_text(text, config, protect)
         target_eol = meta.eol if args.eol == "keep" else args.eol
         if target_eol == "mixed":
-            target_eol = "lf"
+            # 混合换行无法用一个风格表达，保持原字节而不是强行统一
+            target_eol = "keep"
         target_bom = meta.bom if args.bom == "keep" else args.bom == "yes"
 
         if args.dry_run:
@@ -95,7 +113,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 print(f"    + {after.strip()[:90]}")
             continue
 
-        dst = src if args.in_place else _out_path(src, args.out, args.to, multi)
+        dst = src if args.in_place else _out_path(src, args.out, args.to, multi, args.config)
         try:
             write_text(
                 dst,
@@ -105,7 +123,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 eol=target_eol,
                 overwrite=args.force or args.in_place,
             )
-        except FileExistsError as exc:
+        except (FileExistsError, ValueError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue
@@ -128,17 +146,19 @@ def cmd_convert(args: argparse.Namespace) -> int:
 def cmd_detect(args: argparse.Namespace) -> int:
     files = _expand(args.inputs, args.recursive)
     reports = []
+    failures = 0
     for src in files:
         try:
             text, meta = read_text(src, args.encoding)
         except ValueError as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
+            failures += 1
             continue
         reports.append(analyze(src, text, meta))
 
     if args.json:
         print(json.dumps([r.as_dict() for r in reports], ensure_ascii=False, indent=2))
-        return 0
+        return 0 if failures == 0 else 2
 
     for report in reports:
         print(f"\n{report.path}")
@@ -149,13 +169,13 @@ def cmd_detect(args: argparse.Namespace) -> int:
         print(f"  行数 {report.lines:,} / 字符 {report.chars:,} / 汉字 {report.cjk:,} / 全角缩进段 {report.indent_paragraphs:,}")
         print(f"  章节标记 {report.chapters:,}")
         print(
-            f"  繁体证据字 {report.trad_hits:,}（{report.trad_hits * 1000 / report.cjk:.1f}/千字）/ "
-            f"简体证据字 {report.simp_hits:,}（{report.simp_hits * 1000 / report.cjk:.1f}/千字）"
+            f"  繁体证据字 {report.trad_hits:,}（{_per_k(report.trad_hits, report.cjk):.1f}/千字）/ "
+            f"简体证据字 {report.simp_hits:,}（{_per_k(report.simp_hits, report.cjk):.1f}/千字）"
         )
         print(f"  结论: {report.verdict}")
         if report.samples:
             print(f"  样例繁体字: {''.join(report.samples[0])}")
-    return 0
+    return 0 if failures == 0 else 2
 
 
 def cmd_configs(_args: argparse.Namespace) -> int:
@@ -215,10 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 2
-    except KeyError as exc:
-        print(f"未知参数: {exc}", file=sys.stderr)
-        return 2
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover - 模块入口
     raise SystemExit(main())

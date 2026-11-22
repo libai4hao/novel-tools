@@ -67,13 +67,16 @@ def _cjk_ratio(text: str) -> float:
 
 
 def _decode_prefix(data: bytes, encoding: str) -> str:
-    """解码采样前缀；末尾可能被截断的多字节字符直接丢弃。"""
-    if len(data) > 64:
+    """解码采样前缀；末尾被截断的多字节字符最多回退 7 字节。"""
+    last_error: UnicodeDecodeError | None = None
+    for trim in range(8):
+        chunk = data[: len(data) - trim] if trim else data
         try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            data = data[:-64]
-    return data.decode(encoding)
+            return chunk.decode(encoding)
+        except UnicodeDecodeError as exc:
+            last_error = exc
+    assert last_error is not None
+    raise last_error
 
 
 def sniff_encoding(raw: bytes) -> tuple[str, bool]:
@@ -104,17 +107,21 @@ def sniff_encoding(raw: bytes) -> tuple[str, bool]:
 
 
 def sniff_eol(raw: bytes) -> str:
-    """判断换行风格。"""
+    """判断换行风格；两种以上风格各占 1% 以上时判为 mixed。"""
     sample = raw[:SNIFF_BYTES]
     crlf = sample.count(b"\r\n")
     cr = sample.count(b"\r") - crlf
     lf = sample.count(b"\n") - crlf
-    styles = [s for s, n in (("crlf", crlf), ("cr", cr), ("lf", lf)) if n]
-    if not styles:
+    counts = {"crlf": crlf, "cr": cr, "lf": lf}
+    total = crlf + cr + lf
+    if total == 0:
         return "lf"
-    if len(styles) > 1 and min(crlf, cr, lf) > 0 and crlf / max(crlf + cr + lf, 1) < 0.9:
-        return "mixed"
-    return max((("crlf", crlf), ("cr", cr), ("lf", lf)), key=lambda kv: kv[1])[0]
+    styles = [name for name, count in counts.items() if count]
+    if len(styles) > 1:
+        dominant = max(counts.values())
+        if (total - dominant) / total >= 0.01:
+            return "mixed"
+    return max(counts.items(), key=lambda kv: kv[1])[0]
 
 
 def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
@@ -126,14 +133,14 @@ def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
         encoding, bom = sniff_encoding(raw)
     else:
         encoding = encoding.lower()
-        for candidate_bom, candidate_enc in _BOMS:
-            if candidate_enc == encoding and raw.startswith(candidate_bom):
-                bom = True
-                break
         if encoding in ("utf-8", "utf8"):
             encoding = "utf-8"
         elif encoding in ("gbk", "gb2312", "gb18030"):
             encoding = "gb18030"
+        for candidate_bom, candidate_enc in _BOMS:
+            if candidate_enc == encoding and raw.startswith(candidate_bom):
+                bom = True
+                break
 
     try:
         text = raw.decode(encoding)
@@ -170,6 +177,8 @@ def encode_text(text: str, encoding: str, bom: bool, eol: str = "keep") -> bytes
     payload = text if eol == "keep" else _apply_eol(text, eol)
     codec = "utf-8" if encoding in ("utf-8", "utf8") else encoding
     data = payload.encode(codec)
+    if bom and codec not in ("utf-8", "utf-16-le", "utf-16-be"):
+        raise ValueError(f"{codec} 不支持 BOM，请用 --bom no 或改用 UTF-8")
     if bom and codec == "utf-8":
         return b"\xef\xbb\xbf" + data
     if bom and codec == "utf-16-le":
