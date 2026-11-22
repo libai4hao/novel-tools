@@ -36,7 +36,7 @@
 - 用例只用到 `assertEqual` / `assertRaises` / `assertIn`，unittest 足够。
 - `pyproject.toml` 写了 `[tool.pytest.ini_options]`，装了 pytest 也能直接 `pytest -q`，不锁定团队工具。
 - 需要 fixture / 参数化时再迁 pytest，用例写法不用大改。
-- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 441 条语句全命中。
+- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 489 条语句全命中。
 - CI 用 GitHub Actions 矩阵（Python 3.9–3.13 × Ubuntu/Windows，3.9 固定 ubuntu-22.04）跑 `coverage run -m pytest`、`coverage report` 和 `scripts/check_docs.py`，不需要额外的服务或密钥。
 
 ### 4. 打包：setuptools + src 布局
@@ -55,7 +55,7 @@
 
 - 以 30 MB 量级为目标，`read_bytes()` + 一次 `decode` 足够；内存占用与文件同量级。
 - 不做流式分块：OpenCC 的短语匹配依赖上下文，分块会切断「頭髮」「麪條」这类词。
-- 写盘统一 `.tmp` + `Path.replace()`，异常时原文件不受影响，`--in-place` 才有安全感。
+- 写盘用 `tempfile.mkstemp` 生成唯一临时名 + `os.replace`，异常清理临时文件；`overwrite=False` 用 `os.link` 原子抢占，避免「先检查再写」的竞态；Windows 替换冲突做短暂重试。
 
 ### 7. 文档：Markdown + 脚本校验
 
@@ -82,6 +82,7 @@
 | 转换 | t2s，18.6 s |
 | 吞吐 | 约 1.8 μs/字符（含读盘、写盘） |
 | 内存 | 与文件同量级（几十 MB） |
-| 测试 | 102 个用例（unittest 风格），pytest 约 0.5 s，行覆盖率 100% |
+| 测试 | 114 个用例（unittest 风格），pytest 约 0.5 s，行覆盖率 100% |
+
 
 

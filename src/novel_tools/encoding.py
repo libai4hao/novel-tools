@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,12 +109,7 @@ def sniff_encoding(raw: bytes) -> tuple[str, bool]:
     return (best_enc or "utf-8"), False
 
 
-def sniff_eol(raw: bytes) -> str:
-    """判断换行风格；两种以上风格各占 1% 以上时判为 mixed。"""
-    sample = raw[:SNIFF_BYTES]
-    crlf = sample.count(b"\r\n")
-    cr = sample.count(b"\r") - crlf
-    lf = sample.count(b"\n") - crlf
+def _eol_from_counts(crlf: int, cr: int, lf: int) -> str:
     counts = {"crlf": crlf, "cr": cr, "lf": lf}
     total = crlf + cr + lf
     if total == 0:
@@ -122,6 +120,19 @@ def sniff_eol(raw: bytes) -> str:
         if (total - dominant) / total >= 0.01:
             return "mixed"
     return max(counts.items(), key=lambda kv: kv[1])[0]
+
+
+def sniff_eol(raw: bytes) -> str:
+    """按字节判断换行风格；两种以上风格各占 1% 以上时判为 mixed。"""
+    sample = raw[:SNIFF_BYTES]
+    crlf = sample.count(b"\r\n")
+    return _eol_from_counts(crlf, sample.count(b"\r") - crlf, sample.count(b"\n") - crlf)
+
+
+def sniff_eol_text(text: str) -> str:
+    """按解码后的文本判断换行；UTF-16 等编码在字节层看不到 CRLF。"""
+    crlf = text.count("\r\n")
+    return _eol_from_counts(crlf, text.count("\r") - crlf, text.count("\n") - crlf)
 
 
 def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
@@ -153,7 +164,7 @@ def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
     if bom:
         text = text.lstrip("\ufeff")
 
-    eol = sniff_eol(raw)
+    eol = sniff_eol_text(text) if encoding.startswith("utf-16") else sniff_eol(raw)
     return text, TextMeta(
         encoding=encoding,
         bom=bom,
@@ -188,6 +199,18 @@ def encode_text(text: str, encoding: str, bom: bool, eol: str = "keep") -> bytes
     return data
 
 
+def _replace_with_retry(src: Path, dst: Path, attempts: int = 20, delay: float = 0.02) -> None:
+    """Windows 上多进程同时替换同一目标时偶发 PermissionError，短暂重试即可。"""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def write_text(
     path: str | Path,
     text: str,
@@ -196,13 +219,32 @@ def write_text(
     eol: str = "keep",
     overwrite: bool = True,
 ) -> Path:
-    """写出文件（先写临时文件再替换，避免中途失败留下半截文本）。"""
+    """全量写出，原子替换。
+
+    - 临时文件名随机（`.<目标名>.<随机>.tmp`），多进程写同一目标不会串写；
+    - `overwrite=False` 用硬链接原子抢占，避免「先检查再写」的竞态；
+    - 任何异常都会删除临时文件，原目标保持原状。
+    """
     path = Path(path)
     if path.exists() and not overwrite:
         raise FileExistsError(f"{path} 已存在，使用 --force 覆盖")
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = encode_text(text, encoding, bom, eol)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if overwrite:
+            _replace_with_retry(tmp, path)
+        else:
+            try:
+                os.link(tmp, path)  # 目标已存在时原子失败
+            except FileExistsError as exc:
+                raise FileExistsError(f"{path} 已存在，使用 --force 覆盖") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
     return path

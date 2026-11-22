@@ -200,6 +200,65 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("共 1 个文件", output)
 
+    def test_duplicate_output_names_rejected(self):
+        self._write("a/x.txt", "穿界門。")
+        self._write("b/x.txt", "酒館。")
+        out = self.dir / "out"
+        code, output = run_cli(
+            ["convert", str(self.dir / "a" / "x.txt"), str(self.dir / "b" / "x.txt"), "--to", "s", "-o", str(out)]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("重名", output)
+        self.assertFalse(out.exists())
+
+    def test_preflight_refuses_batch_when_target_exists(self):
+        a = self._write("a.txt", "穿界門。")
+        b = self._write("b.txt", "酒館。")
+        out = self.dir / "out"
+        out.mkdir()
+        (out / "a.simp.txt").write_text("占位", encoding="utf-8")
+        code, output = run_cli(["convert", str(a), str(b), "--to", "s", "-o", str(out)])
+        self.assertEqual(code, 2)
+        self.assertIn("已存在", output)
+        self.assertFalse((out / "b.simp.txt").exists())
+
+    def test_force_overwrites_existing_output(self):
+        src = self._write("a.txt", "穿界門。")
+        out = self.dir / "out"
+        out.mkdir()
+        target = out / "a.simp.txt"
+        target.write_text("占位", encoding="utf-8")
+        code, _ = run_cli(["convert", str(src), "--to", "s", "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        self.assertIn("穿界门", target.read_text(encoding="utf-8"))
+
+    def test_same_input_twice_is_deduped(self):
+        src = self._write("a.txt", "穿界門。")
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(src), str(src), "--to", "s", "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        self.assertEqual([p.name for p in out.iterdir()], ["a.simp.txt"])
+
+    def test_out_and_in_place_are_mutually_exclusive(self):
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+            main(["convert", str(FIXTURE), "--to", "s", "--in-place", "-o", str(self.dir / "out")])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_large_sample_with_protect(self):
+        body = "　　他推開穿界門走了進去，酒館裏有人，桌上擺着一碗麪。\n"
+        src = self._write("book.txt", body * 2000)
+        protect = self._write("protect.txt", "穿界門\n")
+        out = self.dir / "out"
+        code, _ = run_cli(
+            ["convert", str(src), "--to", "s", "--protect", str(protect), "-o", str(out), "--force"]
+        )
+        self.assertEqual(code, 0)
+        result = (out / "book.simp.txt").read_text(encoding="utf-8")
+        self.assertEqual(result.count("穿界門"), 2000)
+        self.assertEqual(result.count("酒馆"), 2000)
+        self.assertNotIn("穿界门", result)
+        self.assertEqual(len(result.splitlines()), 2000)
+
     # ---------- detect ----------
 
     def test_detect_json(self):

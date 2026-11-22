@@ -39,13 +39,16 @@ novel-tools/
 | 符号 | 职责 |
 | --- | --- |
 | `sniff_encoding(raw)` | 按 BOM → UTF-8 → gb18030/big5/shift_jis 打分识别编码 |
-| `sniff_eol(raw)` | 统计 CRLF / LF / CR，返回 `crlf`/`lf`/`cr`/`mixed` |
+| `sniff_eol(raw)` | 按字节统计 CRLF / LF / CR，返回 `crlf`/`lf`/`cr`/`mixed` |
+| `sniff_eol_text(text)` | 按解码文本判断换行（UTF-16 在字节层看不到 CRLF） |
 | `read_text(path, encoding)` | 读全文并返回 `(text, TextMeta)`；解码失败抛 `ValueError` |
-| `write_text(path, text, encoding, bom, eol, overwrite)` | 先写 `.tmp` 再原子替换；已存在且未允许覆盖时报 `FileExistsError` |
+| `write_text(path, text, encoding, bom, eol, overwrite)` | 唯一临时文件 + 原子替换；不覆盖时用硬链接原子抢占；异常清理临时文件 |
 | `encode_text(text, encoding, bom, eol)` | 纯函数：换行归一化 + 编码 + BOM 前缀 |
 | `TextMeta` | 编码 / BOM / EOL / 体积 / 行数 的载体，`as_dict()` 供 JSON 输出 |
+| `_replace_with_retry(src, dst)` | Windows 并发替换偶发 `PermissionError` 时短暂重试 |
 | `_decode_prefix(data, encoding)` | 采样前缀解码，丢弃被截断的尾部字节 |
 | `_cjk_ratio(text)` | 候选编码打分用的 CJK 占比 |
+| `_eol_from_counts(crlf, cr, lf)` | 换行统计的唯一判定逻辑 |
 | `_apply_eol(text, eol)` | 统一换行到目标风格 |
 | `LEGACY_CANDIDATES` | 无 BOM 时的候选编码顺序 |
 
@@ -83,11 +86,11 @@ novel-tools/
 | --- | --- |
 | `main(argv)` | 入口；解析参数、分发子命令、把异常收敛成退出码 |
 | `build_parser()` | 全部子命令与参数的唯一定义处 |
-| `cmd_convert(args)` | 批量转换：读 → 定向 → 转换 → 写 → 摘要 |
+| `cmd_convert(args)` | 批量转换：预检输出重名 / 已存在 → 读 → 定向 → 转换 → 写 → 摘要 |
 | `cmd_detect(args)` | 批量体检，支持 `--json` |
 | `cmd_configs(args)` | 打印 OpenCC 配置与方向矩阵 |
-| `_expand(inputs, recursive)` | 展开文件 / 目录（`.txt` / `.md`），无匹配抛 `ValueError` |
-| `_out_path(src, out, target, multi, config)` | 决定输出路径：目录、单文件、或默认 `原名.tag.txt` |
+| `_expand(inputs, recursive)` | 展开文件 / 目录（`.txt` / `.md`）并按真实路径去重 |
+| `_out_path(src, out, target, multi, config)` | 只算输出路径（目录、单文件、或默认 `原名.tag.txt`），不创建目录 |
 | `_per_k(hits, cjk)` | 每千字命中率，`cjk=0` 时返回 0（英文文本不除零） |
 | `TAG` | 目标语 → 输出标签（`simp` / `trad` / `tw` / `hk`） |
 | `CONFIG_TAGS` | `--config` 指定配置时覆盖标签，避免 s2tw 产出 `.simp.txt` |
@@ -159,4 +162,5 @@ python -m unittest tests.test_docs_consistency -v
 3. README 与 `docs/*.md` 里出现的 `--参数` 都在 argparse 中定义；
 4. 文档里出现的 `novel <子命令>` 都是真实子命令；
 5. README 引用的 `docs/*.md` 链接都存在。
+
 

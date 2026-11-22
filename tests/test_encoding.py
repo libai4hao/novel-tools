@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from novel_tools.encoding import (
     TextMeta,
     _cjk_ratio,
     _decode_prefix,
+    _replace_with_retry,
     encode_text,
     read_text,
     sniff_encoding,
@@ -131,6 +135,16 @@ class ReadWriteTest(unittest.TestCase):
         self.assertTrue(meta.bom)
         self.assertEqual(meta.encoding, "utf-8")
 
+    def test_utf16_le_roundtrip(self):
+        src = self.dir / "utf16.txt"
+        src.write_bytes(b"\xff\xfe" + "第一行\r\n第二行".encode("utf-16-le"))
+        text, meta = read_text(src)
+        self.assertEqual((meta.encoding, meta.bom, meta.eol), ("utf-16-le", True, "crlf"))
+        self.assertEqual(text, "第一行\r\n第二行")
+        dst = self.dir / "utf16.out.txt"
+        write_text(dst, text, meta.encoding, meta.bom, meta.eol)
+        self.assertEqual(dst.read_bytes(), src.read_bytes())
+
     def test_decode_failure_message(self):
         src = self.dir / "broken.txt"
         src.write_bytes(b"\xff\xfe\x00\x00")
@@ -166,6 +180,83 @@ class ReadWriteTest(unittest.TestCase):
             meta.as_dict(),
             {"encoding": "utf-8", "bom": False, "eol": "lf", "size": 10, "lines": 2},
         )
+
+
+class AtomicWriteTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _tmp_files(self) -> list[Path]:
+        return [p for p in self.dir.iterdir() if p.suffix == ".tmp"]
+
+    def test_failure_keeps_target_and_cleans_temp(self):
+        target = self.dir / "book.txt"
+        target.write_text("原稿", encoding="utf-8")
+        with patch("novel_tools.encoding.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                write_text(target, "新稿", "utf-8", overwrite=True)
+        self.assertEqual(target.read_text(encoding="utf-8"), "原稿")
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_replace_retries_then_succeeds(self):
+        src = self.dir / "src.tmp"
+        dst = self.dir / "dst.txt"
+        src.write_text("新", encoding="utf-8")
+        with patch(
+            "novel_tools.encoding.os.replace",
+            side_effect=[PermissionError("sharing violation"), None],
+        ) as mocked:
+            _replace_with_retry(src, dst, attempts=2, delay=0)
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_replace_retry_exhausted(self):
+        src = self.dir / "src.tmp"
+        dst = self.dir / "dst.txt"
+        src.write_text("新", encoding="utf-8")
+        with patch("novel_tools.encoding.os.replace", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                _replace_with_retry(src, dst, attempts=2, delay=0)
+
+    def test_concurrent_overwrite_ends_with_complete_file(self):
+        target = self.dir / "shared.txt"
+        payloads = [f"{i}-" + "甲" * 300_000 for i in range(6)]
+        barrier = threading.Barrier(len(payloads))
+
+        def writer(text: str) -> None:
+            barrier.wait()
+            write_text(target, text, "utf-8", overwrite=True)
+
+        with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
+            list(pool.map(writer, payloads))
+
+        data = target.read_text(encoding="utf-8")
+        self.assertIn(data, payloads)
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_no_overwrite_is_atomic_under_race(self):
+        target = self.dir / "once.txt"
+        payloads = [f"{i}-" + "乙" * 200_000 for i in range(6)]
+        barrier = threading.Barrier(len(payloads))
+        results: list[str] = []
+
+        def writer(text: str) -> None:
+            barrier.wait()
+            try:
+                write_text(target, text, "utf-8", overwrite=False)
+                results.append("ok")
+            except FileExistsError:
+                results.append("exists")
+
+        with ThreadPoolExecutor(max_workers=len(payloads)) as pool:
+            list(pool.map(writer, payloads))
+
+        self.assertEqual(results.count("ok"), 1, results)
+        self.assertIn(target.read_text(encoding="utf-8"), payloads)
+        self.assertEqual(self._tmp_files(), [])
 
 
 if __name__ == "__main__":

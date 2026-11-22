@@ -55,10 +55,20 @@ def _expand(inputs: list[str], recursive: bool) -> list[Path]:
             raise ValueError(f"找不到输入: {path}")
     if not files:
         raise ValueError("没有匹配到任何文本文件（支持 .txt / .md）")
-    return files
+
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in files:
+        key = path.resolve()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(path)
+    return unique
 
 
 def _out_path(src: Path, out: str | None, target: str, multi: bool, config: str | None = None) -> Path:
+    """只计算目标路径，不创建目录（写盘时由 write_text 统一创建）。"""
     tag = CONFIG_TAGS.get(config or "", TAG.get(target, target))
     default = src.with_name(f"{src.stem}.{tag}{src.suffix}")
     if not out:
@@ -66,7 +76,6 @@ def _out_path(src: Path, out: str | None, target: str, multi: bool, config: str 
     out_path = Path(out)
     looks_like_file = out_path.suffix.lower() in TEXT_SUFFIXES and not out.endswith(("/", "\\"))
     if multi or not looks_like_file:
-        out_path.mkdir(parents=True, exist_ok=True)
         return out_path / default.name
     return out_path
 
@@ -79,12 +88,34 @@ def cmd_convert(args: argparse.Namespace) -> int:
     files = _expand(args.inputs, args.recursive)
     multi = len(files) > 1
     protect = load_protect_words(args.protect) if args.protect else []
+
+    # 先算好所有输出路径：重名冲突、已存在的目标在写盘前就拦下，避免批量处理写一半再失败
+    planned: list[tuple[Path, Path]] = []
+    destinations: dict[Path, tuple[Path, Path]] = {}
+    for src in files:
+        dst = src if args.in_place else _out_path(src, args.out, args.to, multi, args.config)
+        if not args.in_place:
+            key = dst.resolve()
+            if key in destinations:
+                other = destinations[key][1]
+                raise ValueError(
+                    f"输出文件重名: {dst.name}（{other} 与 {src} 会写到同一路径），"
+                    f"请为它们指定不同的 -o 目录或先改名"
+                )
+            destinations[key] = (dst, src)
+        planned.append((src, dst))
+
+    if not args.dry_run and not args.in_place:
+        for dst, src in destinations.values():
+            if dst.exists() and not args.force:
+                raise ValueError(f"输出文件已存在: {dst}（来自 {src.name}），使用 --force 覆盖")
+
     started = time.perf_counter()
     failures = 0
     total_chars = 0.0
     total_secs = 0.0
 
-    for src in files:
+    for src, dst in planned:
         t0 = time.perf_counter()
         try:
             text, meta = read_text(src, args.encoding)
@@ -113,7 +144,6 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 print(f"    + {after.strip()[:90]}")
             continue
 
-        dst = src if args.in_place else _out_path(src, args.out, args.to, multi, args.config)
         try:
             write_text(
                 dst,
@@ -216,8 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_conv.add_argument("--from", dest="from_mode", default="auto", choices=sorted(SOURCE_ALIASES), help="源语，默认 auto")
     p_conv.add_argument("--config", help="直接指定 OpenCC 配置，如 t2s、s2twp，覆盖 --from/--to")
-    p_conv.add_argument("-o", "--out", help="输出文件或目录")
-    p_conv.add_argument("--in-place", action="store_true", help="原地覆盖（谨慎）")
+    output_group = p_conv.add_mutually_exclusive_group()
+    output_group.add_argument("-o", "--out", help="输出文件或目录")
+    output_group.add_argument("--in-place", action="store_true", help="原地覆盖（谨慎）")
     p_conv.add_argument("--protect", help="保护词表文件，一行一词，转换时原样保留")
     p_conv.add_argument("--eol", default="keep", choices=("keep", "lf", "crlf"), help="换行风格，默认保持")
     p_conv.add_argument("--bom", default="keep", choices=("keep", "yes", "no"), help="BOM，默认保持")
