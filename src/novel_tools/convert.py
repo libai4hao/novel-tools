@@ -23,8 +23,6 @@ CONFIG_MATRIX: dict[tuple[str, str], str] = {
     ("tw", "s"): "tw2s",
     ("tw", "sp"): "tw2sp",  # 台湾正体 -> 简体（含大陆词汇替换）
     ("hk", "s"): "hk2s",
-    ("jp", "t"): "jp2t",
-    ("t", "jp"): "t2jp",
 }
 
 TARGET_NAMES = {
@@ -32,8 +30,7 @@ TARGET_NAMES = {
     "t": "繁体中文（通用）",
     "tw": "台湾正体",
     "hk": "香港繁体",
-    "jp": "日本新字体",
-    "sp": "简体中文（含大陆词汇）",
+    "sp": "简体中文（含大陆词汇，仅用于 --from tw）",
 }
 
 SOURCE_ALIASES = {"auto": "auto", "t": "t", "s": "s", "tw": "tw", "hk": "hk"}

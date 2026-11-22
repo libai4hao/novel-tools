@@ -188,7 +188,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_detect.set_defaults(func=cmd_detect)
 
     p_conv = sub.add_parser("convert", parents=[common], help="繁简 / 地区用字转换")
-    p_conv.add_argument("--to", default="s", help="目标语: s/t/tw/hk/jp/sp（默认 s）")
+    p_conv.add_argument(
+        "--to",
+        default="s",
+        choices=sorted(TARGET_NAMES),
+        help="目标语: s/t/tw/hk，或 sp（简体含大陆词汇，需配合 --from tw）",
+    )
     p_conv.add_argument("--from", dest="from_mode", default="auto", choices=sorted(SOURCE_ALIASES), help="源语，默认 auto")
     p_conv.add_argument("--config", help="直接指定 OpenCC 配置，如 t2s、s2twp，覆盖 --from/--to")
     p_conv.add_argument("-o", "--out", help="输出文件或目录")
