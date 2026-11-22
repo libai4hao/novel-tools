@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 114 个用例全部通过。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 116 个用例全部通过。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -99,6 +99,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | IO-008 | 两个线程同时写同一目标 | 不因临时文件名冲突产生串写 | `test_concurrent_overwrite_ends_with_complete_file` |
 | IO-009 | `overwrite=False` 并发竞争 | 只有一方成功，另一方拒绝，目标不被写坏 | `test_no_overwrite_is_atomic_under_race` |
 | IO-010 | Windows 替换偶发冲突 | 重试后成功；重试耗尽则报错 | `test_replace_retries_then_succeeds`、`test_replace_retry_exhausted` |
+| IO-011 | 两个独立进程同时写同一目标 | 输出等于其中一个完整载荷，不串写；失败方有明确错误 | `test_multiprocess_overwrite_ends_with_one_complete_file`、`test_multiprocess_no_overwrite_only_one_wins` |
 
 ### 4.3 繁简转换与专名保护
 
@@ -227,7 +228,7 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **114 passed**（约 1–2 s） |
+| `python -m pytest -q` | **116 passed**（约 5 s） |
 | 覆盖率 | **489 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
@@ -249,7 +250,7 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 | 项 | 1.0 | 1.1（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 114 passed / 0 failed |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 116 passed / 0 failed |
 | 覆盖率 | 未验证 | 489 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
@@ -276,10 +277,10 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 ## 9 剩余风险与未覆盖项
 
 - 语义质量只做了保护词与残留字抽样，没有逐章人工校对；OpenCC 词典本身的误转无法由测试发现。
-- 并发测试是线程级（同进程），未做多进程压力测试；非 NTFS/网络盘上硬链接语义未验证。
+- 并发测试已覆盖同进程线程级与独立进程（`subprocess` + 同步起跑）；非 NTFS/网络盘上硬链接语义仍未验证。
 - 内存已量化：约为文件的 15 倍；>120 MB 文件未做产品级支持，200 MB 以上需要 3 GB 以上空闲内存，建议先拆书或用段落级流式（未实现）。
 - macOS / Linux 桌面未手工验证，仅由 CI 覆盖命令行路径。
 
 ## 10 结论
 
-**通过。** 在当前代码（`4e54147`）上，114 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
+**通过。** 在当前 `main` 上，116 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。

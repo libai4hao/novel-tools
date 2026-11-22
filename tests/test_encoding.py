@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -257,6 +260,80 @@ class AtomicWriteTest(unittest.TestCase):
         self.assertEqual(results.count("ok"), 1, results)
         self.assertIn(target.read_text(encoding="utf-8"), payloads)
         self.assertEqual(self._tmp_files(), [])
+
+    def _start_process(self, target: Path, payload: Path, start_at: float, overwrite: bool):
+        src = Path(__file__).resolve().parents[1] / "src"
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                _MP_CHILD,
+                str(src),
+                str(target),
+                str(payload),
+                str(start_at),
+                "1" if overwrite else "0",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def test_multiprocess_overwrite_ends_with_one_complete_file(self):
+        target = self.dir / "mp-shared.txt"
+        payloads = ["A-" + "甲" * 300_000, "B-" + "乙" * 300_000]
+        files = []
+        for i, text in enumerate(payloads):
+            path = self.dir / f"payload-{i}.txt"
+            path.write_text(text, encoding="utf-8")
+            files.append(path)
+
+        start_at = time.time() + 2
+        procs = [self._start_process(target, path, start_at, True) for path in files]
+        outputs = [proc.communicate(timeout=60) for proc in procs]
+
+        self.assertEqual([proc.returncode for proc in procs], [0, 0], outputs)
+        self.assertIn(target.read_text(encoding="utf-8"), payloads)
+        self.assertEqual(self._tmp_files(), [])
+
+    def test_multiprocess_no_overwrite_only_one_wins(self):
+        target = self.dir / "mp-once.txt"
+        payloads = ["C-" + "丙" * 200_000, "D-" + "丁" * 200_000]
+        files = []
+        for i, text in enumerate(payloads):
+            path = self.dir / f"payload-{i}.txt"
+            path.write_text(text, encoding="utf-8")
+            files.append(path)
+
+        start_at = time.time() + 2
+        procs = [self._start_process(target, path, start_at, False) for path in files]
+        outputs = [proc.communicate(timeout=60) for proc in procs]
+
+        codes = sorted(proc.returncode for proc in procs)
+        self.assertEqual(codes, [0, 3], outputs)
+        loser = outputs[[proc.returncode for proc in procs].index(3)][0]
+        self.assertIn("FileExistsError", loser)
+        self.assertIn(target.read_text(encoding="utf-8"), payloads)
+        self.assertEqual(self._tmp_files(), [])
+
+
+_MP_CHILD = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from novel_tools.encoding import write_text
+
+target, payload, start_at, overwrite = sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5] == "1"
+text = Path(payload).read_text(encoding="utf-8")
+delay = start_at - time.time()
+if delay > 0:
+    time.sleep(delay)
+try:
+    write_text(target, text, "utf-8", False, "lf", overwrite=overwrite)
+except Exception as exc:
+    print(f"{type(exc).__name__}: {exc}", flush=True)
+    sys.exit(3)
+"""
 
 
 if __name__ == "__main__":

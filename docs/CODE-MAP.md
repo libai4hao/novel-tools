@@ -145,7 +145,7 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 114 用例全绿 |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 116 用例全绿 |
 | 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 489 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
 | CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
