@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 121 个用例全部通过。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 129 个用例全部通过。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -149,6 +149,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-010 | `configs` / `--version` / `--help` | 正常输出 | `test_configs`、`test_version` |
 | CLI-011 | `--in-place` 与 `-o` 同时给出 | 参数互斥，直接报错 | `test_out_and_in_place_are_mutually_exclusive` |
 | CLI-012 | 同一输入重复传入 | 去重后只转换一次 | `test_same_input_twice_is_deduped` |
+| CLI-013 | 输入超过 120 MiB | 默认提示预计内存/耗时并继续；`--strict-memory` 报错且不产出文件 | `test_large_input_warns_but_continues`、`test_strict_memory_aborts_before_writing` |
 
 ## 5 大文件验收
 
@@ -230,8 +231,8 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **121 passed**（约 5 s） |
-| 覆盖率 | **489 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pytest -q` | **129 passed**（约 5 s） |
+| 覆盖率 | **538 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
@@ -252,8 +253,8 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 | 项 | 1.0 | 1.1（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 121 passed / 0 failed |
-| 覆盖率 | 未验证 | 489 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 129 passed / 0 failed |
+| 覆盖率 | 未验证 | 538 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
@@ -285,4 +286,4 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 ## 10 结论
 
-**通过。** 在当前 `main` 上，121 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
+**通过。** 在当前 `main` 上，129 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。

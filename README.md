@@ -86,6 +86,7 @@ novel convert 我有一扇穿界门.txt --to s --protect protect.txt -o out\
 | `--bom keep\|yes\|no` | BOM 处理，默认跟随原文件 |
 | `-r` | 目录递归处理 `.txt` / `.md` |
 | `--force` | 覆盖已存在的输出文件；默认拒绝覆盖，`--in-place` 时自动允许 |
+| `--strict-memory` | 输入超过 120 MiB 直接报错；默认只提示预计内存（约 15 倍）与耗时 |
 | `novel configs` | 列出 OpenCC 支持的配置与方向组合 |
 
 ## 开发
@@ -113,6 +114,7 @@ src/novel_tools/
   cli.py        # 命令行解析与批处理
   convert.py    # 转换、保护词、方向推断
   detect.py     # 文本体检
+  memory.py     # 大文件内存预检
   encoding.py   # 编码 / BOM / 换行读写
 tests/          # unittest 用例 + 繁体样例
 docs/           # 架构、技术选型、代码地图

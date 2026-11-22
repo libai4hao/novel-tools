@@ -24,6 +24,7 @@ novel-tools/
 │  ├─ cli.py                 # 命令行编排
 │  ├─ convert.py             # 转换与保护词
 │  ├─ detect.py              # 文本体检
+│  ├─ memory.py              # 大文件内存预检
 │  └─ encoding.py            # 编码 / BOM / 换行 IO
 └─ tests/
    ├─ fixtures/繁体样例.txt
@@ -85,13 +86,24 @@ novel-tools/
 | `CHAPTER_RE` | 章节标题正则：`第…章/節/回/話/卷/集/部/篇` |
 | `INDENT_RE` | 全角双空格缩进段正则 |
 
+### src/novel_tools/memory.py — 预检层
+
+| 符号 | 职责 |
+| --- | --- |
+| `check_file_size(path, strict)` | 超过 120 MiB 时向 stderr 提示内存与耗时；`strict` 直接返回 False |
+| `estimate_peak_bytes(size)` | 峰值内存估算：文件大小 × 15 |
+| `estimate_seconds(size)` | 耗时估算：0.65 s/MB |
+| `LARGE_FILE_BYTES` | 大文件阈值，120 MiB |
+| `MEMORY_MULTIPLIER` | 实测内存倍数，15 |
+| `SECONDS_PER_MB` | 实测吞吐，0.65 s/MB（十进制 MB） |
+
 ### src/novel_tools/cli.py — 编排层
 
 | 符号 | 职责 |
 | --- | --- |
 | `main(argv)` | 入口；解析参数、分发子命令、把异常收敛成退出码 |
 | `build_parser()` | 全部子命令与参数的唯一定义处 |
-| `cmd_convert(args)` | 批量转换：预检输出重名 / 已存在 → 读 → 定向 → 转换 → 写 → 摘要 |
+| `cmd_convert(args)` | 批量转换：预检输出重名 / 已存在 → 大文件内存提示 / 严格拦截 → 读 → 定向 → 转换 → 写 → 摘要 |
 | `cmd_detect(args)` | 批量体检，支持 `--json` |
 | `cmd_configs(args)` | 打印 OpenCC 配置与方向矩阵 |
 | `_expand(inputs, recursive)` | 展开文件 / 目录（`.txt` / `.md`）并按真实路径去重 |
@@ -110,7 +122,7 @@ novel-tools/
 
 | 命令 | 参数 | 实现 |
 | --- | --- | --- |
-| `novel convert` | `--to`、`--from`、`--config`、`-o/--out`、`--in-place`、`--protect`、`--eol`、`--bom`、`--dry-run`、`--force`、`-r/--recursive`、`--encoding` | `cmd_convert` |
+| `novel convert` | `--to`、`--from`、`--config`、`-o/--out`、`--in-place`、`--protect`、`--eol`、`--bom`、`--dry-run`、`--force`、`--strict-memory`、`-r/--recursive`、`--encoding` | `cmd_convert` |
 | `novel detect` | `--json`、`-r/--recursive`、`--encoding` | `cmd_detect` |
 | `novel configs` | 无 | `cmd_configs` |
 
@@ -119,7 +131,7 @@ novel-tools/
 ## 三条关键调用链
 
 1. **繁转简（批量）**
-   `main` → `build_parser` → `cmd_convert` → `_expand` → `read_text` → `detect_script` → `resolve_config` → `convert_text` → `_out_path` → `write_text`
+   `main` → `build_parser` → `cmd_convert` → `_expand` → `check_file_size` → `read_text` → `detect_script` → `resolve_config` → `convert_text` → `_out_path` → `write_text`
 2. **体检 JSON**
    `main` → `cmd_detect` → `read_text` → `analyze` → `char_sets` → `Report.as_dict`
 3. **保护词转换**
@@ -132,7 +144,8 @@ novel-tools/
 | `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节）、混合 EOL、UTF-16 LE/BE 读回、GB18030 + CRLF 往返、BOM 与 GB18030 冲突、原子写故障注入 / 并发覆盖 / 不覆盖抢占 / 替换重试 |
 | `tests/test_convert.py` | 词级转换与一对多、异体往返、保护词最长匹配 / 边界 / 正则元字符、方向矩阵、非法配置、采样窗口 |
 | `tests/test_detect.py` | 判定阈值全分支、章节正则变体、缩进段、空文本 / 英文文本、词典解析容错、JSON 结构 |
-| `tests/test_cli.py` | 三个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名、`--in-place`/`-o` 互斥、输入去重、GB18030、混合换行、批量失败、大样本保护词、parser 校验、`--version` |
+| `tests/test_cli.py` | 三个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名、`--in-place`/`-o` 互斥、输入去重、GB18030、混合换行、批量失败、大样本保护词、大文件提示 / 严格拦截、parser 校验、`--version` |
+| `tests/test_memory.py` | 内存估算、阈值边界、警告与严格拒绝 |
 | `tests/test_docs_consistency.py` | 本文件的路径/符号、README 与 docs 的链接和 CLI 参数、检查器负例 |
 
 ## 外部数据
@@ -148,8 +161,8 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 121 用例全绿 |
-| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 489 语句 100% |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 129 用例全绿 |
+| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 538 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
 | CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
 

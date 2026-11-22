@@ -22,6 +22,7 @@ from .convert import (
 )
 from .detect import analyze
 from .encoding import read_text, sniff_encoding, write_text
+from .memory import check_file_size
 
 TEXT_SUFFIXES = (".txt", ".md", ".text")
 TAG = {"s": "simp", "sp": "simp", "t": "trad", "tw": "tw", "hk": "hk"}
@@ -109,6 +110,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
         for dst, src in destinations.values():
             if dst.exists() and not args.force:
                 raise ValueError(f"输出文件已存在: {dst}（来自 {src.name}），使用 --force 覆盖")
+
+    # 大文件在真正读入前提示内存与耗时；严格模式下整批中止，避免写到一半 OOM
+    for src in files:
+        if not check_file_size(src, args.strict_memory):
+            return 2
 
     started = time.perf_counter()
     failures = 0
@@ -254,6 +260,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--bom", default="keep", choices=("keep", "yes", "no"), help="BOM，默认保持")
     p_conv.add_argument("--dry-run", action="store_true", help="只预览变化，不写文件")
     p_conv.add_argument("--force", action="store_true", help="允许覆盖已存在的输出文件")
+    p_conv.add_argument(
+        "--strict-memory",
+        action="store_true",
+        help="输入超过 120 MiB 时直接报错（默认只提示内存与耗时）",
+    )
     p_conv.set_defaults(func=cmd_convert)
     return parser
 

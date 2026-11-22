@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from novel_tools import __version__
 from novel_tools.cli import main
@@ -258,6 +259,33 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.count("酒馆"), 2000)
         self.assertNotIn("穿界门", result)
         self.assertEqual(len(result.splitlines()), 2000)
+
+    def test_large_input_warns_but_continues(self):
+        src = self._write("big.txt", "穿界門。")
+        out = self.dir / "out"
+        with patch("novel_tools.memory.LARGE_FILE_BYTES", 1):
+            code, output = run_cli(["convert", str(src), "--to", "s", "-o", str(out)])
+        self.assertEqual(code, 0)
+        self.assertIn("⚠", output)
+        self.assertIn("预计峰值内存", output)
+        self.assertTrue((out / "big.simp.txt").exists())
+
+    def test_strict_memory_aborts_before_writing(self):
+        src = self._write("big.txt", "穿界門。")
+        out = self.dir / "out"
+        with patch("novel_tools.memory.LARGE_FILE_BYTES", 1):
+            code, output = run_cli(["convert", str(src), "--to", "s", "-o", str(out), "--strict-memory"])
+        self.assertEqual(code, 2)
+        self.assertIn("严格模式中止", output)
+        self.assertFalse((out / "big.simp.txt").exists())
+
+    def test_help_mentions_strict_memory(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                main(["convert", "--help"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn("--strict-memory", buf.getvalue())
 
     # ---------- detect ----------
 
