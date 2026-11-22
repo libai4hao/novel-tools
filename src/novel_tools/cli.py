@@ -284,7 +284,7 @@ def _output_encoding(value: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="novel",
-        description="中文小说文本工具：繁简转换（保持编码/换行）、文本体检",
+        description="中文小说文本工具：繁简转换（输出 UTF-8、保留换行）、文本体检",
     )
     parser.add_argument("--version", action="version", version=f"novel-tools {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)

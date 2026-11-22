@@ -160,7 +160,7 @@ novel-tools/
 | `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节）、混合 EOL、UTF-16 LE/BE 读回、GB18030 + CRLF 往返、BOM 与 GB18030 冲突、原子写故障注入 / 并发覆盖 / 不覆盖抢占 / 替换重试 |
 | `tests/test_convert.py` | 词级转换与一对多、异体往返、保护词最长匹配 / 边界 / 正则元字符、方向矩阵、非法配置、采样窗口 |
 | `tests/test_detect.py` | 判定阈值全分支、章节正则变体、缩进段、空文本 / 英文文本、词典解析容错、JSON 结构 |
-| `tests/test_cli.py` | 三个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名、`--in-place`/`-o` 互斥、输入去重、GB18030、混合换行、批量失败、大样本保护词、大文件提示 / 严格拦截、parser 校验、`--version` |
+| `tests/test_cli.py` | 四个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名、输出编码、`--in-place`/`-o` 互斥、输入去重、GB18030→UTF-8、混合换行、批量失败、大样本保护词、大文件提示 / 严格拦截、parser 校验、`--version` |
 | `tests/test_memory.py` | 内存估算、阈值边界、警告与严格拒绝 |
 | `tests/test_suggest.py` | 证据字上下文、长片段覆盖、最少次数、标点边界、排序 |
 | `tests/test_docs_consistency.py` | 本文件的路径/符号、README 与 docs 的链接和 CLI 参数、检查器负例 |
