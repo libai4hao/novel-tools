@@ -8,6 +8,12 @@
 
 30 MB / 千万字级别的整本小说转换实测约 19 秒，内存占用与文件大小同量级。
 
+## 文档
+
+- [项目架构](docs/ARCHITECTURE.md)：分层、数据流、关键决策与扩展点
+- [技术选型](docs/TECH-STACK.md)：转换引擎、CLI、打包等取舍与实测数据
+- [代码地图](docs/CODE-MAP.md)：符号级索引、调用链、测试地图
+
 ## 安装
 
 ```powershell
@@ -44,9 +50,9 @@ novel convert 我有一扇穿界门.txt --to s -o out\
 
 规则：
 
-- 目标语 `--to`：`s` 简体、`t` 通用繁体、`tw` 台湾正体、`hk` 香港繁体、`jp` 日本新字体
+- 目标语 `--to`：`s` 简体、`t` 通用繁体、`tw` 台湾正体、`hk` 香港繁体；`sp`（简体含大陆词汇）需配合 `--from tw`
 - 源语 `--from` 默认 `auto`，只在简体 / 繁体之间判方向；已知源文本是台湾正体时显式写 `--from tw`
-- 不给 `-o` 时，输出为同目录下的 `原名.simp.txt`，不会覆盖原文件
+- 不给 `-o` 时，输出为同目录下的 `原名.simp.txt`（标签随 `--to` 变化，如 `.simp` / `.trad` / `.tw`），不会覆盖原文件
 - `--in-place` 原地覆盖；`--dry-run` 只打印前几行变化对照
 
 ### 3. 保护专有名词
@@ -73,14 +79,15 @@ novel convert 我有一扇穿界门.txt --to s --protect protect.txt -o out\
 | `--eol keep\|lf\|crlf` | 换行符，默认跟随原文件 |
 | `--bom keep\|yes\|no` | BOM 处理，默认跟随原文件 |
 | `-r` | 目录递归处理 `.txt` / `.md` |
-| `--force` | 覆盖已存在的输出（默认可覆盖，用 `--force` 显式确认） |
+| `--force` | 覆盖已存在的输出文件；默认拒绝覆盖，`--in-place` 时自动允许 |
 | `novel configs` | 列出 OpenCC 支持的配置与方向组合 |
 
 ## 开发
 
 ```powershell
 pip install -e .[dev]
-python -m pytest -q          # 或 python -m unittest discover -s tests
+python -m pytest -q                    # 或 python -m unittest discover -s tests
+python scripts/check_docs.py           # 文档与代码一致性（符号 / 参数 / 链接）
 ```
 
 目录结构：
@@ -92,6 +99,8 @@ src/novel_tools/
   detect.py     # 文本体检
   encoding.py   # 编码 / BOM / 换行读写
 tests/          # unittest 用例 + 繁体样例
+docs/           # 架构、技术选型、代码地图
+scripts/        # check_docs.py 一致性检查
 ```
 
 ## 实测

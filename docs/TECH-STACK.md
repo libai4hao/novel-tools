@@ -1,0 +1,84 @@
+# 技术选型
+
+## 运行环境
+
+| 项 | 取值 |
+| --- | --- |
+| 语言 | Python，`requires-python >= 3.9` |
+| 实测环境 | Windows + Python 3.13.18，pwsh 7 |
+| 分发形式 | 本地 `pip install -e .`，提供 `novel` 控制台脚本 |
+| 运行时依赖 | `opencc-python-reimplemented >= 0.1.7`（唯一一个） |
+| 开发依赖 | `pytest >= 7`（可选，unittest 也能跑） |
+
+选择 3.9 作为下限：`from __future__ import annotations` 让 `str | Path` 这类写法在 3.9 也可用，不需要 `typing.Optional`；同时不需要为 3.8 及更早做兼容。
+
+## 选型明细
+
+### 1. 繁简转换引擎：opencc-python-reimplemented
+
+| 方案 | 优点 | 问题 |
+| --- | --- | --- |
+| **opencc-python-reimplemented（选用）** | 纯 Python 轮子，`pip install` 即用；自带 TSCharacters / TSPhrases / TWVariants 等词典与 10 个现成配置 | 逐字查表，速度约 1.8 μs/字（10M 字 ≈ 19 s） |
+| OpenCC 官方 C++ 绑定 | 快一个数量级 | Windows 上要 MSVC 工具链 + 编译；换机器容易装不上 |
+| 自建单字映射表 | 零依赖、完全可控 | 一对多（干→乾/幹）和词组（頭髮→头发）处理不了，正文质量不可接受 |
+| 在线转换 API | 无需本地算力 | 小说全文上传不可接受，且结果不可复现 |
+
+结论：以「装得上、结果可复现、词级质量」优先，接受纯 Python 的速度代价。速度不够时再考虑可选的本地 C++ 加速，而不是改架构。
+
+### 2. 命令行框架：argparse
+
+- 备选 click / typer：装饰器写法好看，但要多一个依赖，且本项目的命令面很小（3 个子命令、十几个参数）。
+- 选择 argparse 的实际收益：帮助信息、参数校验（`choices`）、`--version`、子命令都在标准库内；测试里可以直接 `build_parser().parse_args()` 做断言。
+- 代价：帮助排版偏朴素；复杂嵌套子命令时会啰嗦。
+
+### 3. 测试框架：unittest 为主，pytest 为可选
+
+- 用例只用到 `assertEqual` / `assertRaises` / `assertIn`，unittest 足够。
+- `pyproject.toml` 写了 `[tool.pytest.ini_options]`，装了 pytest 也能直接 `pytest -q`，不锁定团队工具。
+- 需要 fixture / 参数化时再迁 pytest，用例写法不用大改。
+
+### 4. 打包：setuptools + src 布局
+
+- `src/novel_tools/` 布局避免「仓库根目录同名包」导致的导入歧义，测试必须走安装后的包，能提前暴露打包问题。
+- 备选 Poetry / Hatch / uv：功能更全，但会引入新的锁文件与构建后端；本项目只有一个依赖，`pyproject.toml` + setuptools 足够。
+- 控制台入口 `novel = novel_tools.cli:main`，`main()` 返回退出码，便于脚本调用。
+
+### 5. 编码识别：自研启发式
+
+- 顺序固定：BOM → UTF-8 → gb18030 / big5 / shift_jis 采样打分。
+- 不使用 chardet / charset-normalizer：少一个依赖；小说文本的候选集很小（UTF-8、GB18030、Big5），固定顺序反而更可预测。
+- 关键防呆：UTF-16 只在有 BOM 时才认。没有 BOM 的任意字节串都能「成功」解成 UTF-16，误判代价极高（本次实测就踩过一次：采样被 1 MiB 边界截断，UTF-8 解码失败后误判为 UTF-16-LE）。
+
+### 6. 大文件策略：全量读入 + 原子写
+
+- 以 30 MB 量级为目标，`read_bytes()` + 一次 `decode` 足够；内存占用与文件同量级。
+- 不做流式分块：OpenCC 的短语匹配依赖上下文，分块会切断「頭髮」「麪條」这类词。
+- 写盘统一 `.tmp` + `Path.replace()`，异常时原文件不受影响，`--in-place` 才有安全感。
+
+### 7. 文档：Markdown + 脚本校验
+
+- `README.md` 面向使用者，`docs/ARCHITECTURE.md` / `docs/TECH-STACK.md` / `docs/CODE-MAP.md` 面向维护者。
+- `scripts/check_docs.py` 把「文档里写的文件、符号、命令行参数」与真实代码对照，纳入 `tests/test_docs_consistency.py`。
+- 不用文档生成器（Sphinx / mkdocs）：本项目符号量小，手写 Markdown 更直观；一致性靠脚本而不是靠工具链。
+
+### 8. 许可证：MIT
+
+工具型项目，无专利诉求，MIT 最省事；与 OpenCC（Apache-2.0）兼容，仅作为依赖使用。
+
+## 版本与兼容性约束
+
+- `opencc-python-reimplemented` 的可选配置以安装包自带的 `config/*.json` 为准：目前提供 `t2s / s2t / s2tw / s2twp / tw2s / tw2sp / t2tw / t2hk / s2hk / hk2s`。
+- 因此 CLI 只开放 `s / t / tw / hk / sp` 五个目标语；`jp`（日本新字体）在该包中没有配置，已从矩阵和帮助信息中移除，避免「参数能传、运行才报错」。
+- `sp`（简体含大陆词汇）只对台湾正体源文本有意义，矩阵里只有 `tw -> sp`，其它源语会得到明确的组合错误提示。
+- Python 版本下限 3.9；3.9 以下不保证 `dict[...]` 等注解写法。
+
+## 实测数据（本机）
+
+| 指标 | 数值 |
+| --- | --- |
+| 输入 | 28.89 MiB / 394,933 行 / 10,446,182 字符 |
+| 转换 | t2s，18.6 s |
+| 吞吐 | 约 1.8 μs/字符（含读盘、写盘） |
+| 内存 | 与文件同量级（几十 MB） |
+| 测试 | 35 个 unittest 用例，约 0.1 s |
+
