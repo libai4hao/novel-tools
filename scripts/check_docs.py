@@ -137,7 +137,19 @@ def run_checks() -> list[str]:
     return issues
 
 
+def _force_utf8_stdout() -> None:
+    """Windows 控制台默认 cp1252，中文会打印失败；CI 日志按 UTF-8 渲染。"""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        if encoding not in ("utf8", "utf8mb4") and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main() -> int:
+    _force_utf8_stdout()
     issues = run_checks()
     if issues:
         print(f"文档一致性问题 {len(issues)} 处：")

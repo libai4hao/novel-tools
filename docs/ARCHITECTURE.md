@@ -95,7 +95,7 @@
 | 负例 | 非法字节、BOM 冲突、不支持方向、伪造符号/参数 | 同上 + `tests/test_docs_consistency.py` |
 | 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接 | `scripts/check_docs.py` |
 
-- 行覆盖率 100%（441 条语句），CI 门禁 95%，矩阵为 Python 3.9/3.11/3.13 × Ubuntu/Windows。
+- 行覆盖率 100%（441 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
 - `unittest` 与 `pytest` 两种入口都能跑；CI 用 pytest，本地可用 unittest，不锁定工具。
 - 大文件不在单测里造 30 MB 数据，避免测试时长膨胀；真实小说作为手动验收样本。
 
@@ -115,4 +115,5 @@
 ## 文档与代码的一致性
 
 `docs/CODE-MAP.md` 是符号级索引，`scripts/check_docs.py` 会解析它并与 AST / argparse 对照，`tests/test_docs_consistency.py` 把这项检查纳入测试。文档改动后跑一次测试即可发现失效链接或过时参数。
+
 

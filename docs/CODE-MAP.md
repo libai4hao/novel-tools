@@ -143,7 +143,7 @@ novel-tools/
 | 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 全绿 |
 | 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
-| CI | `.github/workflows/tests.yml` | Python 3.9/3.11/3.13 × Ubuntu/Windows |
+| CI | `.github/workflows/tests.yml` | Python 3.9–3.13 × Ubuntu/Windows（3.9 固定 ubuntu-22.04） |
 
 ## 一致性检查
 
@@ -159,3 +159,4 @@ python -m unittest tests.test_docs_consistency -v
 3. README 与 `docs/*.md` 里出现的 `--参数` 都在 argparse 中定义；
 4. 文档里出现的 `novel <子命令>` 都是真实子命令；
 5. README 引用的 `docs/*.md` 链接都存在。
+

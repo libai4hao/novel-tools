@@ -98,7 +98,7 @@ python scripts/check_docs.py           # 文档与代码一致性（符号 / 参
 - **负例**：非法编码、BOM 与 GB18030 冲突、不支持的方向组合、文档里的假符号/假参数
 - **一致性**：`check_docs.py` 校验符号索引、模块覆盖率、CLI 参数和文档链接
 
-CI 在 GitHub Actions 上跑 Python 3.9 / 3.11 / 3.13 × Ubuntu / Windows 六组组合，每组都执行测试、覆盖率门禁（≥95%）与文档检查。
+CI 在 GitHub Actions 上跑 Python 3.9 / 3.10 / 3.11 / 3.13 × Ubuntu / Windows 八组组合，每组都执行测试、覆盖率门禁（≥95%）与文档检查。
 
 目录结构：
 
@@ -140,3 +140,4 @@ scripts/        # check_docs.py 一致性检查
 ## License
 
 MIT
+
