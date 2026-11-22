@@ -1,5 +1,9 @@
 # novel-tools
 
+[![tests](https://github.com/libai4hao/novel-tools/actions/workflows/tests.yml/badge.svg)](https://github.com/libai4hao/novel-tools/actions/workflows/tests.yml)
+[![coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)](docs/TEST-PLAN.md)
+[![python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
+
 中文小说文本工具集，目前包含：
 
 - **繁简转换**：基于 OpenCC，词级转换（不是逐字替换），可保护专有名词
@@ -14,6 +18,7 @@
 - [技术选型](docs/TECH-STACK.md)：转换引擎、CLI、打包等取舍与实测数据
 - [代码地图](docs/CODE-MAP.md)：符号级索引、调用链、测试地图
 - [测试计划与执行记录](docs/TEST-PLAN.md)：用例清单、覆盖范围、大文件验收与 CI 结果
+- [路线图](docs/ROADMAP.md)：下一阶段事项、验收标准与节奏
 
 ## 安装
 

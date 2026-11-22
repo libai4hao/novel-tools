@@ -13,6 +13,7 @@ novel-tools/
 │  ├─ ARCHITECTURE.md        # 分层、数据流、关键决策
 │  ├─ TECH-STACK.md          # 技术选型与取舍
 │  ├─ TEST-PLAN.md           # 测试计划、用例与执行记录
+│  ├─ ROADMAP.md             # 下一阶段事项与验收标准
 │  └─ CODE-MAP.md            # 本文件
 ├─ scripts/
 │  └─ check_docs.py          # 文档 ↔ 代码一致性检查
