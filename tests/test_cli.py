@@ -149,22 +149,61 @@ class CliTest(unittest.TestCase):
         self.assertIn("走进酒馆", text)
 
     def test_gb18030_roundtrip(self):
-        src = self._write("gbk.txt", "第一行\n第二行\n", encoding="gb18030", newline="\r\n")
+        src = self._write("gbk.txt", "繁體測試\n第二行\n", encoding="gb18030", newline="\r\n")
         out = self.dir / "out"
         code, _ = run_cli(["convert", str(src), "--to", "s", "-o", str(out), "--force"])
         self.assertEqual(code, 0)
         dst = out / "gbk.simp.txt"
         text, meta = read_text(dst)
+        self.assertEqual(meta.encoding, "utf-8")
+        self.assertEqual(meta.eol, "crlf")
+        self.assertFalse(meta.bom)
+        self.assertEqual(text, "繁体测试\r\n第二行\r\n")
+
+    def test_output_encoding_keep_preserves_source(self):
+        src = self._write("gbk.txt", "繁體測試\n第二行\n", encoding="gb18030", newline="\r\n")
+        out = self.dir / "out"
+        code, _ = run_cli(
+            ["convert", str(src), "--to", "s", "-o", str(out), "--force", "--output-encoding", "keep"]
+        )
+        self.assertEqual(code, 0)
+        text, meta = read_text(out / "gbk.simp.txt")
         self.assertEqual(meta.encoding, "gb18030")
         self.assertEqual(meta.eol, "crlf")
         self.assertFalse(meta.bom)
-        self.assertEqual(text, "第一行\r\n第二行\r\n")
+        self.assertEqual(text, "繁体测试\r\n第二行\r\n")
+
+    def test_transcode_drops_source_bom(self):
+        src = self.dir / "utf16.txt"
+        src.write_bytes(b"\xff\xfe" + "繁體測試\r\n".encode("utf-16-le"))
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(src), "--to", "s", "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        text, meta = read_text(out / "utf16.simp.txt")
+        self.assertEqual(meta.encoding, "utf-8")
+        self.assertFalse(meta.bom)
+        self.assertEqual(text, "繁体测试\r\n")
 
     def test_bom_requested_on_gb18030_fails(self):
         src = self._write("gbk.txt", "繁體測試\n", encoding="gb18030")
-        code, output = run_cli(["convert", str(src), "--to", "s", "--bom", "yes", "--force"])
+        code, output = run_cli(
+            ["convert", str(src), "--to", "s", "--bom", "yes", "--force", "--output-encoding", "keep"]
+        )
         self.assertEqual(code, 2)
         self.assertIn("不支持 BOM", output)
+
+    def test_bom_yes_with_utf8_output_succeeds(self):
+        src = self._write("gbk.txt", "繁體測試\n", encoding="gb18030")
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(src), "--to", "s", "-o", str(out), "--force", "--bom", "yes"])
+        self.assertEqual(code, 0)
+        _text, meta = read_text(out / "gbk.simp.txt")
+        self.assertEqual(meta.encoding, "utf-8")
+        self.assertTrue(meta.bom)
+
+    def test_invalid_output_encoding_rejected(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            main(["convert", str(FIXTURE), "--to", "s", "--output-encoding", "latin-1"])
 
     def test_mixed_eol_preserved(self):
         src = self.dir / "mixed.txt"
@@ -297,7 +336,7 @@ class CliTest(unittest.TestCase):
 
     def test_suggest_table_has_counts(self):
         src = self._write("book.txt", "穿界門。穿界門。")
-        code, output = run_cli(["suggest", str(src)])
+        code, output = run_cli(["suggest", str(src), "--min-count", "1", "--top", "5"])
         self.assertEqual(code, 0)
         self.assertIn("2\t穿界門", output)
         self.assertIn("# 1 个候选", output)

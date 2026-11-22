@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 139 个用例全部通过。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 148 个用例全部通过。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -150,6 +150,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-011 | `--in-place` 与 `-o` 同时给出 | 参数互斥，直接报错 | `test_out_and_in_place_are_mutually_exclusive` |
 | CLI-012 | 同一输入重复传入 | 去重后只转换一次 | `test_same_input_twice_is_deduped` |
 | CLI-013 | 输入超过 120 MiB | 默认提示预计内存/耗时并继续；`--strict-memory` 报错且不产出文件 | `test_large_input_warns_but_continues`、`test_strict_memory_aborts_before_writing` |
+| CLI-014 | 输出编码 | 默认转 UTF-8；`--output-encoding keep` 保留 GB18030；换编码不沿用源 BOM；非法编码被拒绝 | `test_gb18030_roundtrip`、`test_output_encoding_keep_preserves_source`、`test_transcode_drops_source_bom`、`test_invalid_output_encoding_rejected` |
 
 ### 4.6 保护词候选
 
@@ -193,7 +194,7 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 | 标准 | 结果 |
 |---|---|
 | 未用 `--in-place` 时源文件不被修改 | 通过（SHA-256 未变） |
-| 默认 `--eol keep` / `--bom keep`，输出编码与源一致 | 通过（UTF-8、无 BOM、LF） |
+| 默认输出 UTF-8；`--eol keep` / `--bom keep` 保持换行与 BOM 策略 | 通过（样本源为 UTF-8，无 BOM、LF） |
 | 行数前后一致 | 通过（394,933 → 394,933） |
 | 全角缩进段一致 | 通过（379,748 → 379,748） |
 | 保护词逐项不变 | 通过（`穿界門` 602→602，`妖怪閒者` 4→4） |
@@ -240,8 +241,8 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **139 passed**（约 5 s） |
-| 覆盖率 | **607 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pytest -q` | **148 passed**（约 5 s） |
+| 覆盖率 | **623 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
@@ -262,8 +263,8 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 | 项 | 1.0 | 1.1（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 139 passed / 0 failed |
-| 覆盖率 | 未验证 | 607 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 148 passed / 0 failed |
+| 覆盖率 | 未验证 | 623 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |

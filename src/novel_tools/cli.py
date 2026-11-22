@@ -142,11 +142,15 @@ def cmd_convert(args: argparse.Namespace) -> int:
         if target_eol == "mixed":
             # 混合换行无法用一个风格表达，保持原字节而不是强行统一
             target_eol = "keep"
+        out_encoding = meta.encoding if args.output_encoding == "keep" else args.output_encoding
         target_bom = meta.bom if args.bom == "keep" else args.bom == "yes"
+        if args.bom == "keep" and out_encoding != meta.encoding:
+            # 换编码时不沿用源文件 BOM，避免 GB18030 文本被写成 UTF-8 BOM 等意外
+            target_bom = False
 
         if args.dry_run:
             pairs = preview_pairs(text, converted)
-            print(f"· {src}  [{meta.encoding} / {meta.eol}]  {config}  预览 {len(pairs)} 处变化")
+            print(f"· {src}  [{meta.encoding} -> {out_encoding} / {meta.eol}]  {config}  预览 {len(pairs)} 处变化")
             for before, after in pairs:
                 print(f"    - {before.strip()[:90]}")
                 print(f"    + {after.strip()[:90]}")
@@ -156,7 +160,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
             write_text(
                 dst,
                 converted,
-                encoding=meta.encoding,
+                encoding=out_encoding,
                 bom=target_bom,
                 eol=target_eol,
                 overwrite=args.force or args.in_place,
@@ -170,7 +174,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         total_chars += len(text)
         print(
             f"✓ {src.name} -> {Path(dst).name}  {config}  {len(text):,} 字  "
-            f"[{meta.encoding} / {target_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
+            f"[{meta.encoding} -> {out_encoding} / {target_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
         )
 
     if not args.dry_run:
@@ -262,6 +266,21 @@ def _positive_int(value: str) -> int:
     return number
 
 
+OUTPUT_ENCODINGS = ("utf-8", "gb18030", "big5", "shift_jis", "utf-16-le", "utf-16-be")
+_ENCODING_ALIASES = {"utf8": "utf-8", "gbk": "gb18030", "utf16": "utf-16-le", "sjis": "shift_jis"}
+
+
+def _output_encoding(value: str) -> str:
+    if value == "keep":
+        return value
+    name = _ENCODING_ALIASES.get(value.lower(), value.lower())
+    if name not in OUTPUT_ENCODINGS:
+        raise argparse.ArgumentTypeError(
+            f"不支持的输出编码 {value}；可选 {', '.join(OUTPUT_ENCODINGS)} 或 keep"
+        )
+    return name
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="novel",
@@ -295,6 +314,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--protect", help="保护词表文件，一行一词，转换时原样保留")
     p_conv.add_argument("--eol", default="keep", choices=("keep", "lf", "crlf"), help="换行风格，默认保持")
     p_conv.add_argument("--bom", default="keep", choices=("keep", "yes", "no"), help="BOM，默认保持")
+    p_conv.add_argument(
+        "--output-encoding",
+        type=_output_encoding,
+        default="utf-8",
+        metavar="ENC",
+        help="输出编码，默认 utf-8；keep 表示跟随源文件（utf-8 / gb18030 / big5 / shift_jis / utf-16-le / utf-16-be）",
+    )
     p_conv.add_argument("--dry-run", action="store_true", help="只预览变化，不写文件")
     p_conv.add_argument("--force", action="store_true", help="允许覆盖已存在的输出文件")
     p_conv.add_argument(

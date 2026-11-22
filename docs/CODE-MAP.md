@@ -124,6 +124,8 @@ novel-tools/
 | `_per_k(hits, cjk)` | 每千字命中率，`cjk=0` 时返回 0（英文文本不除零） |
 | `TAG` | 目标语 → 输出标签（`simp` / `trad` / `tw` / `hk`） |
 | `CONFIG_TAGS` | `--config` 指定配置时覆盖标签，避免 s2tw 产出 `.simp.txt` |
+| `_output_encoding(value)` | 输出编码参数校验：别名归一、拒绝未知编码、`keep` 直通 |
+| `OUTPUT_ENCODINGS` | 允许的输出编码集合（utf-8 / gb18030 / big5 / shift_jis / utf-16-le / utf-16-be） |
 
 ### src/novel_tools/__init__.py
 
@@ -135,7 +137,7 @@ novel-tools/
 
 | 命令 | 参数 | 实现 |
 | --- | --- | --- |
-| `novel convert` | `--to`、`--from`、`--config`、`-o/--out`、`--in-place`、`--protect`、`--eol`、`--bom`、`--dry-run`、`--force`、`--strict-memory`、`-r/--recursive`、`--encoding` | `cmd_convert` |
+| `novel convert` | `--to`、`--from`、`--config`、`-o/--out`、`--in-place`、`--protect`、`--eol`、`--bom`、`--output-encoding`、`--dry-run`、`--force`、`--strict-memory`、`-r/--recursive`、`--encoding` | `cmd_convert` |
 | `novel detect` | `--json`、`-r/--recursive`、`--encoding` | `cmd_detect` |
 | `novel configs` | 无 | `cmd_configs` |
 | `novel suggest` | `--min-count`、`--top`、`--plain`、`-r/--recursive`、`--encoding` | `cmd_suggest` |
@@ -176,8 +178,8 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 139 用例全绿 |
-| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 607 语句 100% |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 148 用例全绿 |
+| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 623 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
 | CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
 
