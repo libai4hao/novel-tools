@@ -93,12 +93,15 @@ def cmd_convert(args: argparse.Namespace) -> int:
     protect = load_protect_words(args.protect) if args.protect else []
 
     # 先算好所有输出路径：重名冲突、已存在的目标在写盘前就拦下，避免批量处理写一半再失败
+    source_keys = {path.resolve() for path in files}
     planned: list[tuple[Path, Path]] = []
     destinations: dict[Path, tuple[Path, Path]] = {}
     for src in files:
         dst = src if args.in_place else _out_path(src, args.out, args.to, multi, args.config)
         if not args.in_place:
             key = dst.resolve()
+            if key in source_keys and key != src.resolve():
+                raise ValueError(f"输出会覆盖输入文件: {dst}（来自 {src.name}）；请先改名或调整 -o")
             if key in destinations:
                 other = destinations[key][1]
                 raise ValueError(
@@ -138,10 +141,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
         config = args.config or resolve_config(source, args.to)
 
         converted = convert_text(text, config, protect)
-        target_eol = meta.eol if args.eol == "keep" else args.eol
-        if target_eol == "mixed":
-            # 混合换行无法用一个风格表达，保持原字节而不是强行统一
-            target_eol = "keep"
+        target_eol = "keep" if args.eol == "keep" else args.eol
+        display_eol = meta.eol if args.eol == "keep" else target_eol
         out_encoding = meta.encoding if args.output_encoding == "keep" else args.output_encoding
         target_bom = meta.bom if args.bom == "keep" else args.bom == "yes"
         if args.bom == "keep" and out_encoding != meta.encoding:
@@ -174,7 +175,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         total_chars += len(text)
         print(
             f"✓ {src.name} -> {Path(dst).name}  {config}  {len(text):,} 字  "
-            f"[{meta.encoding} -> {out_encoding} / {target_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
+            f"[{meta.encoding} -> {out_encoding} / {display_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
         )
 
     if not args.dry_run:
@@ -338,7 +339,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import tempfile
 import time
 import unicodedata
@@ -156,6 +157,8 @@ def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
 
     try:
         text = raw.decode(encoding)
+    except LookupError as exc:
+        raise ValueError(f"不支持的编码 {encoding!r}") from exc
     except UnicodeDecodeError as exc:
         raise ValueError(
             f"{path} 无法按 {encoding} 解码（字节位置 {exc.start}）。"
@@ -165,7 +168,7 @@ def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
     if bom:
         text = text.lstrip("\ufeff")
 
-    eol = sniff_eol_text(text) if encoding.startswith("utf-16") else sniff_eol(raw)
+    eol = sniff_eol_text(text)
     return text, TextMeta(
         encoding=encoding,
         bom=bom,
@@ -277,6 +280,7 @@ def write_text(
     if path.exists() and not overwrite:
         raise _exists_error(path)
     data = encode_text(text, encoding, bom, eol)
+    original_mode = stat.S_IMODE(path.stat().st_mode) if overwrite and path.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
 
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -286,6 +290,8 @@ def write_text(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if original_mode is not None:
+            os.chmod(tmp, original_mode)
         if overwrite:
             _replace_with_retry(tmp, path)
         else:

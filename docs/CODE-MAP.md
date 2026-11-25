@@ -44,9 +44,9 @@ novel-tools/
 | --- | --- |
 | `sniff_encoding(raw)` | 按 BOM → UTF-8 → gb18030/big5/shift_jis 打分识别编码 |
 | `sniff_eol(raw)` | 按字节统计 CRLF / LF / CR，返回 `crlf`/`lf`/`cr`/`mixed` |
-| `sniff_eol_text(text)` | 按解码文本判断换行（UTF-16 在字节层看不到 CRLF） |
-| `read_text(path, encoding)` | 读全文并返回 `(text, TextMeta)`；解码失败抛 `ValueError` |
-| `write_text(path, text, encoding, bom, eol, overwrite)` | 唯一临时文件 + 原子替换；不覆盖时硬链接抢占，不支持硬链接的文件系统降级为 `O_EXCL` 占位；异常清理临时文件 |
+| `sniff_eol_text(text)` | 按完整解码文本判断换行；`read_text` 用它避免采样区外换行漏检 |
+| `read_text(path, encoding)` | 读全文并返回 `(text, TextMeta)`；未知编码与解码失败均抛 `ValueError` |
+| `write_text(path, text, encoding, bom, eol, overwrite)` | 唯一临时文件 + 原子替换；覆盖时保留原文件模式；不覆盖时硬链接抢占，不支持硬链接的文件系统降级为 `O_EXCL` 占位；异常清理临时文件 |
 | `_claim_target(tmp, path)` | `overwrite=False` 的抢占逻辑：`os.link` → 失败按 errno 回退 `O_CREAT\|O_EXCL` → `os.replace` |
 | `LINK_UNSUPPORTED_ERRNOS` | 触发降级的 errno 集合（EPERM/EACCES/EXDEV/ENOSYS/EINVAL/EOPNOTSUPP） |
 | `_exists_error(path)` | 统一的“目标已存在”报错文案 |
@@ -113,9 +113,10 @@ novel-tools/
 
 | 符号 | 职责 |
 | --- | --- |
-| `main(argv)` | 入口；解析参数、分发子命令、把异常收敛成退出码 |
+| `main(argv)` | 入口；配置 stdio 容错输出、解析参数、分发子命令、把异常收敛成退出码 |
+| `_configure_stdio()` | stdout/stderr 使用 `backslashreplace`，避免 GBK 等 locale 在写盘后因摘要编码失败而中断 |
 | `build_parser()` | 全部子命令与参数的唯一定义处 |
-| `cmd_convert(args)` | 批量转换：预检输出重名 / 已存在 → 大文件内存提示 / 严格拦截 → 读 → 定向 → 转换 → 写 → 摘要 |
+| `cmd_convert(args)` | 批量转换：预检输出重名 / 覆盖其他输入 / 已存在 → 大文件内存提示 / 严格拦截 → 读 → 定向 → 转换 → 写 → 摘要；`--eol keep` 原样保留换行 |
 | `cmd_detect(args)` | 批量体检，支持 `--json` |
 | `cmd_configs(args)` | 打印 OpenCC 配置与方向矩阵 |
 | `cmd_suggest(args)` | 扫描残留繁体字，聚合候选并输出表格或纯词表 |
@@ -157,10 +158,10 @@ novel-tools/
 
 | 测试文件 | 覆盖对象 |
 | --- | --- |
-| `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节）、混合 EOL、UTF-16 LE/BE 读回、GB18030 + CRLF 往返、BOM 与 GB18030 冲突、原子写故障注入 / 并发覆盖 / 不覆盖抢占 / 替换重试 |
+| `tests/test_encoding.py` | 编码嗅探边界（BOM / 1 MiB 截断 / 非法字节 / 未知 codec）、完整文本 EOL、混合 EOL、UTF-16 LE/BE 读回、GB18030 + CRLF 往返、BOM 与 GB18030 冲突、原子写故障注入 / 权限保持 / 并发覆盖 / 不覆盖抢占 / 替换重试 |
 | `tests/test_convert.py` | 词级转换与一对多、异体往返、保护词最长匹配 / 边界 / 正则元字符、方向矩阵、非法配置、采样窗口 |
 | `tests/test_detect.py` | 判定阈值全分支、章节正则变体、缩进段、空文本 / 英文文本、词典解析容错、JSON 结构 |
-| `tests/test_cli.py` | 四个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名、输出编码、`--in-place`/`-o` 互斥、输入去重、GB18030→UTF-8、混合换行、批量失败、大样本保护词、大文件提示 / 严格拦截、parser 校验、`--version` |
+| `tests/test_cli.py` | 四个子命令端到端：目录平铺/递归、默认命名与 `--config` 标签、输出预检与重名 / 覆盖其他输入、输出编码、GBK stdout、`--in-place`/`-o` 互斥、输入去重、GB18030→UTF-8、混合 / 采样区外 / 少数 EOL、批量失败、大样本保护词、大文件提示 / 严格拦截、parser 校验、`--version` |
 | `tests/test_memory.py` | 内存估算、阈值边界、警告与严格拒绝 |
 | `tests/test_suggest.py` | 证据字上下文、长片段覆盖、最少次数、标点边界、排序 |
 | `tests/test_docs_consistency.py` | 本文件的路径/符号、README 与 docs 的链接和 CLI 参数、检查器负例 |
@@ -178,8 +179,8 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 148 用例全绿 |
-| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 623 语句 100% |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 157 用例；Windows 为 156 passed / 1 skipped（POSIX 权限用例） |
+| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 640 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
 | CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
 

@@ -3,13 +3,16 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from novel_tools import __version__
-from novel_tools.cli import main
+from novel_tools.cli import _configure_stdio, main
 from novel_tools.encoding import read_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "繁体样例.txt"
@@ -216,6 +219,22 @@ class CliTest(unittest.TestCase):
         _, meta = read_text(src)
         self.assertEqual(meta.eol, "mixed")
 
+    def test_keep_eol_preserves_late_crlf(self):
+        raw = b"a" * (1 << 20) + b"\r\nsecond\r\n"
+        src = self.dir / "late-crlf.txt"
+        src.write_bytes(raw)
+        code, _ = run_cli(["convert", str(src), "--from", "t", "--to", "s"])
+        self.assertEqual(code, 0)
+        self.assertEqual((self.dir / "late-crlf.simp.txt").read_bytes(), raw)
+
+    def test_keep_eol_preserves_minority_eol(self):
+        raw = b"line\n" * 200 + b"last\r\n"
+        src = self.dir / "minority-eol.txt"
+        src.write_bytes(raw)
+        code, _ = run_cli(["convert", str(src), "--from", "t", "--to", "s"])
+        self.assertEqual(code, 0)
+        self.assertEqual((self.dir / "minority-eol.simp.txt").read_bytes(), raw)
+
     def test_to_sp_from_tw(self):
         src = self._write("tw.txt", "裏面有人，網路連線。")
         out = self.dir / "out"
@@ -250,6 +269,44 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("重名", output)
         self.assertFalse(out.exists())
+
+    def test_batch_rejects_output_that_is_another_input(self):
+        first = self._write("a.txt", "穿界門。")
+        second = self._write("a.simp.txt", "酒館。")
+        code, output = run_cli(
+            ["convert", str(first), str(second), "--from", "t", "--to", "s", "--force"]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("覆盖输入文件", output)
+        self.assertEqual(second.read_text(encoding="utf-8"), "酒館。")
+        self.assertFalse((self.dir / "a.simp.simp.txt").exists())
+
+    def test_gbk_stdout_does_not_abort_batch(self):
+        first = self._write("first.txt", "穿界門。")
+        second = self._write("second.txt", "酒館。")
+        root = Path(__file__).resolve().parents[1]
+        env = {**os.environ, "PYTHONPATH": str(root / "src"), "PYTHONIOENCODING": "gbk"}
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "novel_tools.cli",
+                "convert",
+                str(first),
+                str(second),
+                "--from",
+                "t",
+                "--to",
+                "s",
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("gbk", errors="replace"))
+        self.assertTrue((self.dir / "first.simp.txt").exists())
+        self.assertTrue((self.dir / "second.simp.txt").exists())
 
     def test_preflight_refuses_batch_when_target_exists(self):
         a = self._write("a.txt", "穿界門。")
@@ -410,6 +467,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("无法按", output)
 
+    def test_invalid_input_encoding_returns_clean_error(self):
+        src = self._write("a.txt", "中文")
+        code, output = run_cli(["detect", str(src), "--encoding", "no-such-codec"])
+        self.assertEqual(code, 2)
+        self.assertIn("不支持的编码", output)
+        self.assertNotIn("Traceback", output)
+
     def test_detect_directory_json_multiple(self):
         a = self._write("d/a.txt", "穿界門。")
         self._write("d/b.txt", "他走进酒馆。")
@@ -437,6 +501,16 @@ class CliTest(unittest.TestCase):
             main(["--version"])
         self.assertEqual(ctx.exception.code, 0)
         self.assertIn(__version__, buf.getvalue())
+
+    def test_stdio_configuration_ignores_reconfigure_errors(self):
+        class UnsupportedStream:
+            def reconfigure(self, **_kwargs):
+                raise OSError("unsupported")
+
+        with patch("novel_tools.cli.sys.stdout", UnsupportedStream()), patch(
+            "novel_tools.cli.sys.stderr", UnsupportedStream()
+        ):
+            _configure_stdio()
 
     def test_invalid_to_choice_rejected_by_parser(self):
         with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):

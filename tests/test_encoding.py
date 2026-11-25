@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from novel_tools.encoding import (
+    SNIFF_BYTES,
     TextMeta,
     _cjk_ratio,
     _decode_prefix,
@@ -140,6 +142,18 @@ class ReadWriteTest(unittest.TestCase):
         self.assertTrue(meta.bom)
         self.assertEqual(meta.encoding, "utf-8")
 
+    def test_eol_detection_uses_full_text(self):
+        src = self.dir / "late-crlf.txt"
+        src.write_bytes(b"a" * SNIFF_BYTES + b"\r\nsecond\r\n")
+        _, meta = read_text(src)
+        self.assertEqual(meta.eol, "crlf")
+
+    def test_unknown_encoding_raises_value_error(self):
+        src = self.dir / "utf8.txt"
+        src.write_text("中文", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "不支持的编码"):
+            read_text(src, "no-such-codec")
+
     def test_utf16_le_roundtrip(self):
         src = self.dir / "utf16.txt"
         src.write_bytes(b"\xff\xfe" + "第一行\r\n第二行".encode("utf-16-le"))
@@ -178,6 +192,14 @@ class ReadWriteTest(unittest.TestCase):
         write_text(dst, "第二版", "utf-8", overwrite=True)
         self.assertEqual(dst.read_text(encoding="utf-8"), "第二版")
         self.assertEqual(list(self.dir.glob("*.tmp")), [])
+
+    @unittest.skipIf(os.name == "nt", "POSIX file mode semantics")
+    def test_overwrite_preserves_file_mode(self):
+        dst = self.dir / "mode.txt"
+        dst.write_text("旧", encoding="utf-8")
+        dst.chmod(0o640)
+        write_text(dst, "新", "utf-8", overwrite=True)
+        self.assertEqual(stat.S_IMODE(dst.stat().st_mode), 0o640)
 
     def test_meta_as_dict(self):
         meta = TextMeta(encoding="utf-8", bom=False, eol="lf", size=10, lines=2)

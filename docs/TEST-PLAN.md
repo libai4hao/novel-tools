@@ -3,7 +3,7 @@
 | 项 | 值 |
 |---|---|
 | 项目版本 | `0.2.0`（默认输出 UTF-8） |
-| 文档版本 | `1.1`（2026-11-22） |
+| 文档版本 | `1.2`（2026-11-25） |
 | 依据 | 仓库 `main` 源码、`README.md`、`docs/ARCHITECTURE.md`、`docs/TECH-STACK.md`、`docs/CODE-MAP.md`、`tests/`、CI 配置，以及 30 MB 级小说样本 |
 | 测试类型 | 单元测试、CLI 集成测试、编码/文件往返、大文件验收、文档一致性检查、并发与故障注入 |
 
@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 148 个用例全部通过。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 157 个用例纳入回归（Windows 为 156 passed / 1 skipped，跳过 POSIX 权限用例）。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -84,13 +84,14 @@ python -m compileall -q src tests scripts        # 语法编译
 | ENC-010 | GB18030 请求 BOM | 明确报错，不静默忽略 | `test_bom_rejected_for_gb18030` |
 | ENC-011 | UTF-16 LE/BE 带 BOM 读回 | 解码正确，BOM 与换行往返一致 | `test_utf16_le_roundtrip`、`test_bom_for_utf16` |
 | ENC-012 | 显式 `utf8` + BOM | 先归一别名再判 BOM，BOM 被剥离 | `test_explicit_utf8_with_bom` |
+| ENC-013 | 未知输入编码 | 抛 `ValueError`；CLI 返回 2 且无 traceback | `test_unknown_encoding_raises_value_error`、`test_invalid_input_encoding_returns_clean_error` |
 
 ### 4.2 换行、原子写入与覆盖策略
 
 | ID | 场景 | 预期结果 | 自动化落点 |
 |---|---|---|---|
 | IO-001 | LF / CRLF / CR | 分别识别并按目标风格写出 | `test_eol_styles`、`test_eol_cr`、`test_eol_lf` |
-| IO-002 | 混合换行 | 默认按原字节保留，不擅自统一 | `test_mixed_eol`、`test_mixed_eol_preserved` |
+| IO-002 | 混合 / 采样区外 / 少数换行 | `--eol keep` 原样保留，不因检测风格而统一 | `test_mixed_eol`、`test_mixed_eol_preserved`、`test_keep_eol_preserves_late_crlf`、`test_keep_eol_preserves_minority_eol`、`test_eol_detection_uses_full_text` |
 | IO-003 | `--eol lf` / `--eol crlf` | 按显式参数统一 | `test_bom_and_eol_rewrite` |
 | IO-004 | 目标已存在且无 `--force` | 写盘前预检，整批拒绝，退出码 2 | `test_no_overwrite`、`test_preflight_refuses_batch_when_target_exists` |
 | IO-005 | `--force` | 覆盖已有目标 | `test_force_overwrites_existing_output` |
@@ -102,6 +103,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | IO-011 | 两个独立进程同时写同一目标 | 输出等于其中一个完整载荷，不串写；失败方有明确错误 | `test_multiprocess_overwrite_ends_with_one_complete_file`、`test_multiprocess_no_overwrite_only_one_wins` |
 | IO-012 | 文件系统不支持硬链接（FAT32/SMB） | 降级为 `O_EXCL` 占位仍只有一个成功；已有目标照常拒绝 | `test_no_overwrite_falls_back_when_link_unsupported`、`test_fallback_still_refuses_existing_target`、`test_fallback_exclusive_claim_under_race` |
 | IO-013 | 降级路径替换失败 | 删除空占位符，目标不留空文件；其他 errno 不吞掉 | `test_fallback_removes_placeholder_when_replace_fails`、`test_link_error_other_than_unsupported_is_reraised` |
+| IO-014 | 覆盖已有文件 | 原子替换后保留原 POSIX 文件模式 | `test_overwrite_preserves_file_mode` |
 
 ### 4.3 繁简转换与专名保护
 
@@ -143,7 +145,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-004 | `--in-place` | 原路径更新，遵循 BOM/EOL | `test_in_place_with_bom_and_eol` |
 | CLI-005 | 单层目录 | 只处理第一层 | `test_directory_flat_and_recursive` |
 | CLI-006 | `-r` | 处理子目录 | 同上 |
-| CLI-007 | 多输入 | 输出到目录；同名冲突预检报错 | `test_multiple_inputs_into_output_dir`、`test_duplicate_output_names_rejected` |
+| CLI-007 | 多输入 | 输出到目录；同名冲突或覆盖其他输入时写盘前整批拒绝 | `test_multiple_inputs_into_output_dir`、`test_duplicate_output_names_rejected`、`test_batch_rejects_output_that_is_another_input` |
 | CLI-008 | 空目录 / 不存在路径 | 退出码 2 | `test_empty_directory_errors`、`test_missing_input` |
 | CLI-009 | 批处理部分失败 | 继续处理，最终退出码 2 | `test_batch_continues_after_failure` |
 | CLI-010 | `configs` / `--version` / `--help` | 正常输出 | `test_configs`、`test_version` |
@@ -151,6 +153,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-012 | 同一输入重复传入 | 去重后只转换一次 | `test_same_input_twice_is_deduped` |
 | CLI-013 | 输入超过 120 MiB | 默认提示预计内存/耗时并继续；`--strict-memory` 报错且不产出文件 | `test_large_input_warns_but_continues`、`test_strict_memory_aborts_before_writing` |
 | CLI-014 | 输出编码 | 默认转 UTF-8；`--output-encoding keep` 保留 GB18030；换编码不沿用源 BOM；非法编码被拒绝 | `test_gb18030_roundtrip`、`test_output_encoding_keep_preserves_source`、`test_transcode_drops_source_bom`、`test_invalid_output_encoding_rejected` |
+| CLI-015 | GBK stdout | 状态字符不可编码时转义，批量转换仍全部完成并返回 0 | `test_gbk_stdout_does_not_abort_batch`、`test_stdio_configuration_ignores_reconfigure_errors` |
 
 ### 4.6 保护词候选
 
@@ -241,8 +244,8 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **148 passed**（约 5 s） |
-| 覆盖率 | **623 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pytest -q` | **156 passed / 1 skipped**（Windows 跳过 POSIX 权限用例，约 10 s） |
+| 覆盖率 | **640 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
@@ -263,8 +266,8 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 | 项 | 1.0 | 1.1（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 148 passed / 0 failed |
-| 覆盖率 | 未验证 | 623 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 156 passed / 1 skipped（POSIX 权限用例） |
+| 覆盖率 | 未验证 | 640 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
@@ -285,7 +288,7 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 | P2 | 大文件转换后抽样与专名清单 | 已落地：`test_large_sample_with_protect` + 第 5 节实测 |
 | P3 | Python 3.12 CI | 已落地：矩阵 10 组全绿 |
 
-实现要点：`write_text` 改用 `tempfile.mkstemp` 生成唯一临时文件，`os.link` 做不覆盖抢占，`os.replace` 冲突重试，`finally` 清理；CLI 在批量开始前统一预检重名与已存在目标。
+实现要点：`write_text` 使用 `tempfile.mkstemp` 生成唯一临时文件，`os.link` 做不覆盖抢占，`os.replace` 冲突重试，覆盖时保留原文件模式，`finally` 清理；CLI 在批量开始前统一预检重名、覆盖其他输入与已存在目标，`--eol keep` 直接保持原文，stdio 使用 `backslashreplace` 避免 locale 编码中断。
 
 ## 9 剩余风险与未覆盖项
 
@@ -296,4 +299,4 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 ## 10 结论
 
-**通过。** 在当前 `main` 上，138 个自动化用例全部通过、行覆盖率 100%、文档与代码一致，10 组 CI 全绿；30 MB 真实样本完成繁转简验收，行数、缩进与专名保护均符合预期。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
+**通过（本地）。** 在当前 `main` 上，157 个自动化用例纳入回归（Windows 为 156 passed / 1 skipped，跳过 POSIX 权限用例）、640 条语句行覆盖率 100%、文档与代码一致；既有 30 MB 真实样本验收记录保留。10 组 CI 矩阵配置不变，新提交的 CI 结果待运行。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
