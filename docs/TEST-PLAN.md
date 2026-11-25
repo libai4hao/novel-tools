@@ -3,7 +3,7 @@
 | 项 | 值 |
 |---|---|
 | 项目版本 | `0.2.0`（默认输出 UTF-8） |
-| 文档版本 | `1.2`（2026-11-25） |
+| 文档版本 | `1.3`（2026-11-25） |
 | 依据 | 仓库 `main` 源码、`README.md`、`docs/ARCHITECTURE.md`、`docs/TECH-STACK.md`、`docs/CODE-MAP.md`、`tests/`、CI 配置，以及 30 MB 级小说样本 |
 | 测试类型 | 单元测试、CLI 集成测试、编码/文件往返、大文件验收、文档一致性检查、并发与故障注入 |
 
@@ -252,7 +252,7 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 ### 6.2 CI
 
-run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/45032814665)（commit `4e54147`）：10 组全部 success。
+run [`45541509032`](https://github.com/libai4hao/novel-tools/actions/runs/45541509032)（commit `656e4ea`）：10 组全部 success。
 
 | Python | Ubuntu | Windows |
 |---|---|---|
@@ -264,7 +264,7 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 ## 7 与 1.0 记录的差异
 
-| 项 | 1.0 | 1.1（本次） |
+| 项 | 1.0 | 1.3（本次） |
 |---|---|---|
 | 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 156 passed / 1 skipped（POSIX 权限用例） |
 | 覆盖率 | 未验证 | 640 语句 100%，门槛 95% |
@@ -299,4 +299,4 @@ run [`45032814665`](https://github.com/libai4hao/novel-tools/actions/runs/450328
 
 ## 10 结论
 
-**通过（本地）。** 在当前 `main` 上，157 个自动化用例纳入回归（Windows 为 156 passed / 1 skipped，跳过 POSIX 权限用例）、640 条语句行覆盖率 100%、文档与代码一致；既有 30 MB 真实样本验收记录保留。10 组 CI 矩阵配置不变，新提交的 CI 结果待运行。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
+**通过（本地与 CI）。** 在当前 `main` 上，157 个自动化用例纳入回归（Windows 为 156 passed / 1 skipped，跳过 POSIX 权限用例）、640 条语句行覆盖率 100%、文档与代码一致；既有 30 MB 真实样本验收记录保留。commit `656e4ea` 的 10 组 CI 矩阵全部 success。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
