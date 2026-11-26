@@ -20,6 +20,10 @@ _BOMS: tuple[tuple[bytes, str], ...] = (
     (b"\xff\xfe", "utf-16-le"),
     (b"\xfe\xff", "utf-16-be"),
 )
+_UNSUPPORTED_BOMS: tuple[tuple[bytes, str], ...] = (
+    (b"\xff\xfe\x00\x00", "utf-32-le"),
+    (b"\x00\x00\xfe\xff", "utf-32-be"),
+)
 
 # UTF-16 只按 BOM 识别：无 BOM 时任何字节流都能“解码成功”，误判代价太高
 LEGACY_CANDIDATES = ("gb18030", "big5", "shift_jis")
@@ -71,6 +75,10 @@ def _cjk_ratio(text: str) -> float:
     return cjk / (cjk + other)
 
 
+def _has_fullwidth_kana(text: str) -> bool:
+    return any(0x3040 <= ord(ch) <= 0x30FF or 0x31F0 <= ord(ch) <= 0x31FF for ch in text)
+
+
 def _decode_prefix(data: bytes, encoding: str) -> str:
     """解码采样前缀；末尾被截断的多字节字符最多回退 7 字节。"""
     last_error: UnicodeDecodeError | None = None
@@ -86,6 +94,9 @@ def _decode_prefix(data: bytes, encoding: str) -> str:
 
 def sniff_encoding(raw: bytes) -> tuple[str, bool]:
     """识别编码，返回 (编码名, 是否带 BOM)。"""
+    for bom, enc in _UNSUPPORTED_BOMS:
+        if raw.startswith(bom):
+            raise ValueError(f"不支持的 {enc.upper()} BOM；请先转换为 UTF-8 或 UTF-16")
     for bom, enc in _BOMS:
         if raw.startswith(bom):
             return enc, True
@@ -97,14 +108,14 @@ def sniff_encoding(raw: bytes) -> tuple[str, bool]:
     except UnicodeDecodeError:
         pass
 
-    best_enc, best_score = "", -1.0
+    best_enc, best_score = "", (False, -1.0)
     for enc in LEGACY_CANDIDATES:
         try:
             text = _decode_prefix(sample, enc)
         except (UnicodeDecodeError, LookupError):
             continue
-        score = _cjk_ratio(text)
-        # 同样分数时优先靠前的候选（gb18030 最常见）
+        # 全角假名是日文 Shift-JIS 的强特征；半角假名可能是 GB 字节的误解码
+        score = (_has_fullwidth_kana(text), _cjk_ratio(text))
         if score > best_score:
             best_enc, best_score = enc, score
 
@@ -135,6 +146,14 @@ def sniff_eol_text(text: str) -> str:
     """按解码后的文本判断换行；UTF-16 等编码在字节层看不到 CRLF。"""
     crlf = text.count("\r\n")
     return _eol_from_counts(crlf, text.count("\r") - crlf, text.count("\n") - crlf)
+
+
+def _line_count(text: str) -> int:
+    if not text:
+        return 0
+    crlf = text.count("\r\n")
+    breaks = crlf + (text.count("\r") - crlf) + (text.count("\n") - crlf)
+    return breaks + (0 if text.endswith(("\r", "\n")) else 1)
 
 
 def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
@@ -174,7 +193,7 @@ def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
         bom=bom,
         eol=eol,
         size=len(raw),
-        lines=text.count("\n") + (0 if text.endswith("\n") or not text else 1),
+        lines=_line_count(text),
     )
 
 

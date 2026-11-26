@@ -39,9 +39,9 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 
 ```
 路径 → encoding.read_text
-        ├─ sniff_encoding：BOM → UTF-8 → 候选 gb18030/big5/shift_jis 打分
+        ├─ sniff_encoding：拒绝 UTF-32 BOM → 支持 BOM → UTF-8 → 候选 gb18030/big5/shift_jis 打分（全角假名优先，再按 CJK 占比）
         ├─ BOM 剥离
-        └─ sniff_eol：CRLF / LF / CR / mixed
+        └─ sniff_eol_text：CRLF / LF / CR / mixed；行数统一统计 CRLF/CR/LF
      → detect.analyze(text, meta)
         ├─ 逐字扫描：CJK 计数、繁体证据字、简体证据字
         ├─ 正则统计：全角缩进段（^\u3000\u3000）、章节标记（^第…章/回/话/卷）
@@ -69,7 +69,7 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 | --- | --- | --- | --- |
 | 转换引擎 | 复用 OpenCC 词典与短语表 | 自建字表 | 词级转换能处理「頭髮/干活/麪條」这类一对多；代价是多一个纯 Python 依赖，速度受其实现限制 |
 | 保护专有名词 | 按词切片，只转换普通片段 | PUA 占位符 / 转后替换 | 不引入占位符，不会打断 OpenCC 的上下文判断，也不会因文本自带 PUA 字符而冲突 |
-| 编码处理 | 输入自己嗅探 + 显式回退；输出默认 UTF-8，`--output-encoding keep` 保留源编码 | chardet / 固定 UTF-8 | 阅读器与后续工具普遍吃 UTF-8，统一输出省去二次转码；代价是默认会改变源编码，需要原样保留时必须显式 `keep` |
+| 编码处理 | 输入自己嗅探 + 显式回退；拒绝 UTF-32 BOM，Shift-JIS 用全角假名辅助评分；输出默认 UTF-8，`--output-encoding keep` 保留源编码 | chardet / 固定 UTF-8 | 阅读器与后续工具普遍吃 UTF-8，统一输出省去二次转码；代价是默认会改变源编码，需要原样保留时必须显式 `keep` |
 | 大文件 | 全量读入内存 | 流式分块 | OpenCC 的上下文判断跨行，分块会切断短语；30 MB 样本峰值 436 MB，≤120 MB 在 8 GB 机器可接受 |
 | 写盘 | 唯一随机临时文件 + 原子替换（不覆盖时硬链接抢占，不支持则 `O_EXCL` 占位）；覆盖时保留原文件模式 | 固定 `.tmp` + 直接覆盖 | 避免多进程写同一目标时串写；Windows 下替换冲突重试；失败清理临时文件，不意外收紧 POSIX 权限 |
 | 混合换行 | `--eol keep` 直接保持原文；检测风格只用于展示 | 统一成 LF 或 CRLF | 避免采样区外或少量混合换行被误规范化；要统一由 `--eol` 显式指定 |
@@ -84,6 +84,8 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 | 正常完成 | 打印逐文件摘要 | 0 |
 | 输入不存在 / 目录无匹配文件 | `错误: ...` 到 stderr | 2 |
 | 未知编码 / 解码失败 | 提示用 `--encoding` 指定，跳过该文件 | 2（有失败即整体失败） |
+| UTF-32 BOM | 明确拒绝，避免误当 UTF-16 后写出 NUL | 2 |
+| 单文件读写 `OSError` | 打印错误并继续后续文件，最后汇总失败数 | 2（有失败即整体失败） |
 | 输出文件已存在且无 `--force` | 写盘前预检，整批拒绝 | 2 |
 | 输出会覆盖另一份输入 | 写盘前整批拒绝，即使指定 `--force` | 2 |
 | 输入超过 120 MiB 且指定 `--strict-memory` | 读盘前提示并整批中止 | 2 |
@@ -96,13 +98,13 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 
 | 层级 | 范围 | 位置 |
 | --- | --- | --- |
-| 单元 | 编码嗅探、BOM/EOL 往返、转换与保护词边界、体检判定分支 | `tests/test_encoding.py`、`tests/test_convert.py`、`tests/test_detect.py` |
-| 端到端 | CLI 四个子命令：批处理、命名、覆盖策略、GB18030、混合换行、JSON、大文件预检、候选、退出码 | `tests/test_cli.py` |
+| 单元 | 编码嗅探（含 Shift-JIS / UTF-32 BOM）、BOM/EOL 往返、CR-only 行数、转换与保护词边界、体检判定分支 | `tests/test_encoding.py`、`tests/test_convert.py`、`tests/test_detect.py` |
+| 端到端 | CLI 四个子命令：批处理、命名、覆盖策略、GB18030、混合换行、JSON、大文件预检、候选、逐文件 OSError 续跑、退出码 | `tests/test_cli.py` |
 | 并发与故障 | 唯一临时文件、替换失败回滚、并发覆盖、`overwrite=False` 抢占 | `tests/test_encoding.py` |
 | 负例 | 非法字节、BOM 冲突、不支持方向、伪造符号/参数 | 同上 + `tests/test_docs_consistency.py` |
 | 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接 | `scripts/check_docs.py` |
 
-- 行覆盖率 100%（640 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
+- 行覆盖率 100%（657 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
 - `unittest` 与 `pytest` 两种入口都能跑；CI 用 pytest，本地可用 unittest，不锁定工具。
 - 大文件不在单测里造 30 MB 数据，避免测试时长膨胀；真实小说作为手动验收样本。
 

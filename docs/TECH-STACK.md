@@ -36,7 +36,7 @@
 - 用例只用到 `assertEqual` / `assertRaises` / `assertIn`，unittest 足够。
 - `pyproject.toml` 写了 `[tool.pytest.ini_options]`，装了 pytest 也能直接 `pytest -q`，不锁定团队工具。
 - 需要 fixture / 参数化时再迁 pytest，用例写法不用大改。
-- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 640 条语句全命中。
+- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 657 条语句全命中。
 - CI 用 GitHub Actions 矩阵（Python 3.9–3.13 × Ubuntu/Windows，3.9 固定 ubuntu-22.04）跑 `coverage run -m pytest`、`coverage report` 和 `scripts/check_docs.py`，不需要额外的服务或密钥。
 
 ### 4. 打包：setuptools + src 布局
@@ -47,10 +47,10 @@
 
 ### 5. 编码识别：自研启发式
 
-- 顺序固定：BOM → UTF-8 → gb18030 / big5 / shift_jis 采样打分。
+- 顺序固定：拒绝 UTF-32 BOM → 支持 BOM → UTF-8 → gb18030 / big5 / shift_jis 采样打分；候选文本含全角假名时优先 Shift-JIS，否则按 CJK 占比择优。
 - 输出默认统一写 UTF-8；`--output-encoding keep` 跟随源编码，或显式指定 gb18030 / big5 / utf-16 等。换编码时默认不沿用源 BOM。
-- 不使用 chardet / charset-normalizer：少一个依赖；小说文本的候选集很小（UTF-8、GB18030、Big5），固定顺序反而更可预测。
-- 关键防呆：UTF-16 只在有 BOM 时才认。没有 BOM 的任意字节串都能「成功」解成 UTF-16，误判代价极高（本次实测就踩过一次：采样被 1 MiB 边界截断，UTF-8 解码失败后误判为 UTF-16-LE）。
+- 不使用 chardet / charset-normalizer：少一个依赖；小说文本的候选集很小（UTF-8、GB18030、Big5、Shift-JIS），固定顺序反而更可预测。
+- 关键防呆：UTF-16 只在有 BOM 时才认；UTF-32 LE/BE BOM 明确拒绝，避免 `FF FE 00 00` 被误当 UTF-16 LE 后留下 NUL。没有 BOM 的任意字节串都能「成功」解成 UTF-16，误判代价极高。
 
 ### 6. 大文件策略：全量读入 + 原子写
 
@@ -85,7 +85,7 @@
 | 转换 | t2s，18.6–21 s |
 | 吞吐 | 约 1.8–2 μs/字符（含读盘、写盘） |
 | 内存 | 峰值 436 MiB（约 15 倍）；116 MB 样本 1,689 MiB / 78 s |
-| 测试 | 157 个用例（含并发、硬链接降级、内存预检、候选提取、GBK stdout、权限保持），pytest 运行约 10 s，行覆盖率 100% |
+| 测试 | 165 个用例（含并发、硬链接降级、内存预检、候选去重、Shift-JIS/UTF-32 识别、GBK stdout、权限保持），pytest 运行约 10 s，行覆盖率 100% |
 
 
 

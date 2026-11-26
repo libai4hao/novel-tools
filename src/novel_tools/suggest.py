@@ -26,6 +26,7 @@ def collect_candidates(text: str) -> Counter[str]:
     """统计包含残留繁体证据字的 2–4 字片段。"""
     trad_only, _ = char_sets()
     counts: Counter[str] = Counter()
+    seen_windows: set[tuple[int, int]] = set()
     for index, char in enumerate(text):
         if char not in trad_only:
             continue
@@ -35,6 +36,10 @@ def collect_candidates(text: str) -> Counter[str]:
                 end = start + size
                 if start < 0 or end > len(text):
                     continue
+                key = (start, size)
+                if key in seen_windows:
+                    continue
+                seen_windows.add(key)
                 window = text[start:end]
                 if not all(_is_cjk(c) for c in window):
                     continue

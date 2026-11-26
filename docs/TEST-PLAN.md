@@ -3,7 +3,7 @@
 | 项 | 值 |
 |---|---|
 | 项目版本 | `0.2.0`（默认输出 UTF-8） |
-| 文档版本 | `1.3`（2026-11-25） |
+| 文档版本 | `1.4`（2026-11-27） |
 | 依据 | 仓库 `main` 源码、`README.md`、`docs/ARCHITECTURE.md`、`docs/TECH-STACK.md`、`docs/CODE-MAP.md`、`tests/`、CI 配置，以及 30 MB 级小说样本 |
 | 测试类型 | 单元测试、CLI 集成测试、编码/文件往返、大文件验收、文档一致性检查、并发与故障注入 |
 
@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 157 个用例纳入回归（Windows 为 156 passed / 1 skipped，跳过 POSIX 权限用例）。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 165 个用例纳入回归（Windows 为 164 passed / 1 skipped，跳过 POSIX 权限用例）。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -38,8 +38,8 @@
 
 ### 2.1 本地实测环境
 
-- Windows，Python 3.13.18，pwsh 7.6.4。
-- 运行依赖 `opencc-python-reimplemented 0.1.7`；开发依赖 `pytest 9.2.0`、`coverage 7.17.4`。
+- Windows，Python 3.11.4，Git Bash；本轮回归与隔离安装验收均使用该解释器。
+- 运行依赖 `opencc-python-reimplemented 0.1.7`；开发依赖 `pytest 7.4.0`、`coverage 7.17.4`（覆盖率工具安装在临时目录，本轮使用纯 Python tracer）。
 
 ### 2.2 CI 矩阵
 
@@ -85,6 +85,8 @@ python -m compileall -q src tests scripts        # 语法编译
 | ENC-011 | UTF-16 LE/BE 带 BOM 读回 | 解码正确，BOM 与换行往返一致 | `test_utf16_le_roundtrip`、`test_bom_for_utf16` |
 | ENC-012 | 显式 `utf8` + BOM | 先归一别名再判 BOM，BOM 被剥离 | `test_explicit_utf8_with_bom` |
 | ENC-013 | 未知输入编码 | 抛 `ValueError`；CLI 返回 2 且无 traceback | `test_unknown_encoding_raises_value_error`、`test_invalid_input_encoding_returns_clean_error` |
+| ENC-014 | Shift-JIS 日文 | 全角假名作为强特征，避免误判 GB18030 | `test_shift_jis_with_kana` |
+| ENC-015 | UTF-32 LE/BE BOM | 明确抛 `ValueError`，不误当 UTF-16 留下 NUL | `test_utf32_bom_is_rejected` |
 
 ### 4.2 换行、原子写入与覆盖策略
 
@@ -104,6 +106,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | IO-012 | 文件系统不支持硬链接（FAT32/SMB） | 降级为 `O_EXCL` 占位仍只有一个成功；已有目标照常拒绝 | `test_no_overwrite_falls_back_when_link_unsupported`、`test_fallback_still_refuses_existing_target`、`test_fallback_exclusive_claim_under_race` |
 | IO-013 | 降级路径替换失败 | 删除空占位符，目标不留空文件；其他 errno 不吞掉 | `test_fallback_removes_placeholder_when_replace_fails`、`test_link_error_other_than_unsupported_is_reraised` |
 | IO-014 | 覆盖已有文件 | 原子替换后保留原 POSIX 文件模式 | `test_overwrite_preserves_file_mode` |
+| IO-015 | CR-only 文本 | 行数正确，兼容有 / 无末尾换行 | `test_cr_only_line_count` |
 
 ### 4.3 繁简转换与专名保护
 
@@ -147,7 +150,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-006 | `-r` | 处理子目录 | 同上 |
 | CLI-007 | 多输入 | 输出到目录；同名冲突或覆盖其他输入时写盘前整批拒绝 | `test_multiple_inputs_into_output_dir`、`test_duplicate_output_names_rejected`、`test_batch_rejects_output_that_is_another_input` |
 | CLI-008 | 空目录 / 不存在路径 | 退出码 2 | `test_empty_directory_errors`、`test_missing_input` |
-| CLI-009 | 批处理部分失败 | 继续处理，最终退出码 2 | `test_batch_continues_after_failure` |
+| CLI-009 | 批处理部分失败 | 转换 / 体检 / 候选的逐文件读写 `OSError` 均继续处理，最终退出码 2 | `test_batch_continues_after_failure`、`test_batch_continues_after_read_oserror`、`test_batch_continues_after_write_oserror`、`test_detect_continues_after_read_oserror`、`test_suggest_continues_after_read_oserror` |
 | CLI-010 | `configs` / `--version` / `--help` | 正常输出 | `test_configs`、`test_version` |
 | CLI-011 | `--in-place` 与 `-o` 同时给出 | 参数互斥，直接报错 | `test_out_and_in_place_are_mutually_exclusive` |
 | CLI-012 | 同一输入重复传入 | 去重后只转换一次 | `test_same_input_twice_is_deduped` |
@@ -163,6 +166,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | SUG-002 | 同次数长短片段重叠 | 只保留长片段（穿界門 不拆成 界門） | `test_longer_candidate_suppresses_equal_count_substring` |
 | SUG-003 | 标点 / 虚词边界 | 不跨标点拼词，两端虚词被过滤 | `test_window_stops_at_punctuation` |
 | SUG-004 | `--plain` / 无候选 | 纯词表可直接保存；无候选给出说明且退出码 0 | `test_suggest_plain_output`、`test_suggest_without_candidates` |
+| SUG-005 | 同一窗口含多个证据字 | 每次出现只计数一次；不同位置的重复片段分别计数 | `test_window_is_counted_once_per_occurrence` |
 
 ## 5 大文件验收
 
@@ -244,15 +248,17 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **156 passed / 1 skipped**（Windows 跳过 POSIX 权限用例，约 10 s） |
-| 覆盖率 | **640 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pytest -q` | **164 passed / 1 skipped**（Windows 跳过 POSIX 权限用例，约 9 s） |
+| 覆盖率 | **657 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
 
 ### 6.2 CI
 
-run [`45541509032`](https://github.com/libai4hao/novel-tools/actions/runs/45541509032)（commit `656e4ea`）：10 组全部 success。
+已推送提交 [`656e4ea`](https://github.com/libai4hao/novel-tools/actions/runs/45541509032)：10 组全部 success。随后测试计划 CI 记录提交 `60e11e2` 的运行 [`45541829089`](https://github.com/libai4hao/novel-tools/actions/runs/45541829089) 也为 10 组 success。
+
+> 本轮新增的 Shift-JIS / UTF-32 BOM / CR-only / OSError 续跑 / 候选去重修复已随本次提交推送；CI 结论待运行后补充。
 
 | Python | Ubuntu | Windows |
 |---|---|---|
@@ -264,16 +270,19 @@ run [`45541509032`](https://github.com/libai4hao/novel-tools/actions/runs/455415
 
 ## 7 与 1.0 记录的差异
 
-| 项 | 1.0 | 1.3（本次） |
+| 项 | 1.0 | 1.4（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 156 passed / 1 skipped（POSIX 权限用例） |
-| 覆盖率 | 未验证 | 640 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 164 passed / 1 skipped（POSIX 权限用例） |
+| 覆盖率 | 未验证 | 657 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
 | 并发写 | 建议补充 | 已有并发覆盖、抢占、替换重试测试（IO-008/009/010） |
 | 同名批量 | 待检查 | 预检报错并列出冲突（CLI-007） |
-| 结论 | 部分通过 | 通过（剩余风险见第 9 节） |
+| 编码与行数边界 | 未覆盖 | 增加 Shift-JIS 全角假名、UTF-32 BOM、CR-only（ENC-014/015、IO-015） |
+| 批处理 I/O 异常 | 未覆盖 | convert / detect / suggest 的读写 OSError 均续跑（CLI-009） |
+| 候选计数 | 未覆盖 | 同一窗口按出现位置去重（SUG-005） |
+| 结论 | 部分通过 | 本地通过；本轮改动已提交，CI 结论待补（剩余风险见第 9 节） |
 
 ## 8 建议落地情况
 
@@ -287,6 +296,9 @@ run [`45541509032`](https://github.com/libai4hao/novel-tools/actions/runs/455415
 | P2 | `--in-place` 与其他参数组合 | 已落地：与 `-o` 互斥，`test_out_and_in_place_are_mutually_exclusive` |
 | P2 | 大文件转换后抽样与专名清单 | 已落地：`test_large_sample_with_protect` + 第 5 节实测 |
 | P3 | Python 3.12 CI | 已落地：矩阵 10 组全绿 |
+| P1（1.4） | 编码与行数边界 | 已修复：UTF-32 BOM 提前拒绝、Shift-JIS 全角假名强特征、CR-only 统一行数统计 |
+| P1（1.4） | 批处理 I/O 异常 | 已修复：convert / detect / suggest 逐文件捕获 OSError 并续跑 |
+| P2（1.4） | 候选重复计数 | 已修复：候选窗口按 `(start, size)` 去重 |
 
 实现要点：`write_text` 使用 `tempfile.mkstemp` 生成唯一临时文件，`os.link` 做不覆盖抢占，`os.replace` 冲突重试，覆盖时保留原文件模式，`finally` 清理；CLI 在批量开始前统一预检重名、覆盖其他输入与已存在目标，`--eol keep` 直接保持原文，stdio 使用 `backslashreplace` 避免 locale 编码中断。
 
@@ -299,4 +311,4 @@ run [`45541509032`](https://github.com/libai4hao/novel-tools/actions/runs/455415
 
 ## 10 结论
 
-**通过（本地与 CI）。** 在当前 `main` 上，157 个自动化用例纳入回归（Windows 为 156 passed / 1 skipped，跳过 POSIX 权限用例）、640 条语句行覆盖率 100%、文档与代码一致；既有 30 MB 真实样本验收记录保留。commit `656e4ea` 的 10 组 CI 矩阵全部 success。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本次结果取代。
+**本地通过，CI 待本次提交运行。** 本次提交纳入 165 个自动化用例（Windows 为 164 passed / 1 skipped，跳过 POSIX 权限用例）、657 条语句行覆盖率 100%，文档与代码一致；既有 30 MB 真实样本验收记录保留。已推送的 `656e4ea` 与 `60e11e2` 对应 CI 均为 10 组 success；本轮修复已随本次提交推送，CI 结论待运行后补充，在此之前不把旧 CI 结论套用到这些新改动。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本轮本地结果取代。

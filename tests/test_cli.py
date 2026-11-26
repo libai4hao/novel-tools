@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from novel_tools import __version__
 from novel_tools.cli import _configure_stdio, main
-from novel_tools.encoding import read_text
+from novel_tools.encoding import read_text, write_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "繁体样例.txt"
 
@@ -259,6 +260,41 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("共 1 个文件", output)
 
+    def test_batch_continues_after_read_oserror(self):
+        bad = self._write("a.txt", "穿界門。")
+        good = self._write("b.txt", "酒館。")
+
+        def flaky_read(path, encoding="auto"):
+            if Path(path) == bad:
+                raise OSError(errno.EIO, "simulated read failure")
+            return read_text(path, encoding)
+
+        with patch("novel_tools.cli.read_text", side_effect=flaky_read):
+            code, output = run_cli(["convert", str(bad), str(good), "--from", "t", "--to", "s"])
+
+        self.assertEqual(code, 2)
+        self.assertIn("simulated read failure", output)
+        self.assertFalse((self.dir / "a.simp.txt").exists())
+        self.assertTrue((self.dir / "b.simp.txt").exists())
+
+    def test_batch_continues_after_write_oserror(self):
+        first = self._write("a.txt", "穿界門。")
+        second = self._write("b.txt", "酒館。")
+        failed_output = self.dir / "a.simp.txt"
+
+        def flaky_write(path, *args, **kwargs):
+            if Path(path) == failed_output:
+                raise OSError(errno.EIO, "simulated write failure")
+            return write_text(path, *args, **kwargs)
+
+        with patch("novel_tools.cli.write_text", side_effect=flaky_write):
+            code, output = run_cli(["convert", str(first), str(second), "--from", "t", "--to", "s"])
+
+        self.assertEqual(code, 2)
+        self.assertIn("simulated write failure", output)
+        self.assertFalse(failed_output.exists())
+        self.assertTrue((self.dir / "b.simp.txt").exists())
+
     def test_duplicate_output_names_rejected(self):
         self._write("a/x.txt", "穿界門。")
         self._write("b/x.txt", "酒館。")
@@ -411,6 +447,22 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("✗", output)
 
+    def test_suggest_continues_after_read_oserror(self):
+        bad = self._write("a.txt", "穿界門。")
+        good = self._write("b.txt", "穿界門。穿界門。")
+
+        def flaky_read(path, encoding="auto"):
+            if Path(path) == bad:
+                raise OSError(errno.EIO, "simulated read failure")
+            return read_text(path, encoding)
+
+        with patch("novel_tools.cli.read_text", side_effect=flaky_read):
+            code, output = run_cli(["suggest", str(bad), str(good), "--plain"])
+
+        self.assertEqual(code, 2)
+        self.assertIn("simulated read failure", output)
+        self.assertIn("穿界門", output)
+
     def test_suggest_failure_does_not_print_no_candidates(self):
         path = self.dir / "broken.txt"
         path.write_bytes(b"\xff\xfe\x00\x00bad")
@@ -466,6 +518,23 @@ class CliTest(unittest.TestCase):
         code, output = run_cli(["detect", str(bad), "--encoding", "gb18030"])
         self.assertEqual(code, 2)
         self.assertIn("无法按", output)
+
+    def test_detect_continues_after_read_oserror(self):
+        bad = self._write("a.txt", "穿界門。")
+        good = self._write("b.txt", "他走进酒馆。")
+
+        def flaky_read(path, encoding="auto"):
+            if Path(path) == bad:
+                raise OSError(errno.EIO, "simulated read failure")
+            return read_text(path, encoding)
+
+        with patch("novel_tools.cli.read_text", side_effect=flaky_read):
+            code, output = run_cli(["detect", str(bad), str(good)])
+
+        self.assertEqual(code, 2)
+        self.assertIn("simulated read failure", output)
+        self.assertIn(str(good), output)
+        self.assertIn("结论:", output)
 
     def test_invalid_input_encoding_returns_clean_error(self):
         src = self._write("a.txt", "中文")

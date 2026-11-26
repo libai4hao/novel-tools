@@ -44,6 +44,17 @@ class SniffTest(unittest.TestCase):
         self.assertEqual(enc, "gb18030")
         self.assertFalse(bom)
 
+    def test_shift_jis_with_kana(self):
+        raw = "日本語の文章です。\n".encode("shift_jis")
+        self.assertEqual(sniff_encoding(raw), ("shift_jis", False))
+
+    def test_utf32_bom_is_rejected(self):
+        for bom, encoding in ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be")):
+            with self.subTest(encoding=encoding):
+                raw = bom + "中文".encode(encoding)
+                with self.assertRaisesRegex(ValueError, "UTF-32"):
+                    sniff_encoding(raw)
+
     def test_truncated_sample_still_utf8(self):
         # 采样被 1 MiB 截断时不能误判成 UTF-16 之类的编码
         raw = ("繁體中文測試。" * 200_000).encode("utf-8")
@@ -147,6 +158,15 @@ class ReadWriteTest(unittest.TestCase):
         src.write_bytes(b"a" * SNIFF_BYTES + b"\r\nsecond\r\n")
         _, meta = read_text(src)
         self.assertEqual(meta.eol, "crlf")
+
+    def test_cr_only_line_count(self):
+        src = self.dir / "cr-only.txt"
+        for raw in (b"a\rb\r", b"a\rb"):
+            with self.subTest(raw=raw):
+                src.write_bytes(raw)
+                _, meta = read_text(src)
+                self.assertEqual(meta.lines, 2)
+                self.assertEqual(meta.eol, "cr")
 
     def test_unknown_encoding_raises_value_error(self):
         src = self.dir / "utf8.txt"

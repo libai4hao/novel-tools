@@ -130,7 +130,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         t0 = time.perf_counter()
         try:
             text, meta = read_text(src, args.encoding)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue
@@ -166,7 +166,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 eol=target_eol,
                 overwrite=args.force or args.in_place,
             )
-        except (FileExistsError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue
@@ -193,7 +193,7 @@ def cmd_detect(args: argparse.Namespace) -> int:
     for src in files:
         try:
             text, meta = read_text(src, args.encoding)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue
@@ -239,7 +239,7 @@ def cmd_suggest(args: argparse.Namespace) -> int:
     for src in files:
         try:
             text, _ = read_text(src, args.encoding)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue

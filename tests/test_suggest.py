@@ -19,6 +19,11 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(suggest_candidates(text, min_count=2), [])
         self.assertEqual(suggest_candidates(text, min_count=1), [("妖怪閒者", 1), ("哪吒", 1)])
 
+    def test_window_is_counted_once_per_occurrence(self):
+        self.assertEqual(collect_candidates("酒館裏")["酒館裏"], 1)
+        self.assertEqual(suggest_candidates("酒館裏", min_count=2), [])
+        self.assertEqual(collect_candidates("酒館裏。酒館裏。")["酒館裏"], 2)
+
     def test_window_stops_at_punctuation(self):
         counts = collect_candidates("前吒，林穹")
         self.assertIn("前吒", counts)
