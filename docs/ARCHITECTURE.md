@@ -39,7 +39,7 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 
 ```
 路径 → encoding.read_text
-        ├─ sniff_encoding：拒绝 UTF-32 BOM → 支持 BOM → UTF-8 → 候选 gb18030/big5/shift_jis 打分（全角假名优先，再按 CJK 占比）
+        ├─ sniff_encoding：拒绝 UTF-32 BOM → 支持 BOM → UTF-8 → 候选 gb18030/big5/shift_jis 打分（CJK 占比为主，假名按占比加减分）
         ├─ BOM 剥离
         └─ sniff_eol_text：CRLF / LF / CR / mixed；行数统一统计 CRLF/CR/LF
      → detect.analyze(text, meta)
@@ -54,12 +54,14 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 ```
 路径 → read_text（同上报码/EOL/BOM）
      → 方向：--from auto 时 detect_script(text[:200k]) 取 t / s；否则用显式值
-     → resolve_config(from, to) 查 CONFIG_MATRIX 得到 OpenCC 配置
+     → resolve_config(from, to) 查 CONFIG_MATRIX 得到 OpenCC 配置；同向返回 None → 跳过该文件（不算失败）
+     （以上三步与读写同在逐文件 try 内：单个文件报错只记一次失败，批次继续）
      → convert_text
         ├─ 无保护词：整段交给 OpenCC（短语表优先，再查字表）
         └─ 有保护词：正则按词切片，只转换普通片段，保护词原样拼回
      → 目标编码：--output-encoding 默认 utf-8，keep 则沿用源编码
-     → 目标 EOL / BOM：keep 则沿用源文件，否则按参数改写；换编码时 BOM 默认不沿用
+     → 目标 EOL / BOM：keep 则沿用源文件，否则按参数改写；换编码时 BOM 默认不沿用；
+       UTF-16 输出强制带 BOM（无 BOM 的 UTF-16 无法被本工具读回）
      → write_text：写 .tmp 再 os.replace，中途失败不留半截文件
 ```
 
@@ -69,9 +71,9 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 | --- | --- | --- | --- |
 | 转换引擎 | 复用 OpenCC 词典与短语表 | 自建字表 | 词级转换能处理「頭髮/干活/麪條」这类一对多；代价是多一个纯 Python 依赖，速度受其实现限制 |
 | 保护专有名词 | 按词切片，只转换普通片段 | PUA 占位符 / 转后替换 | 不引入占位符，不会打断 OpenCC 的上下文判断，也不会因文本自带 PUA 字符而冲突 |
-| 编码处理 | 输入自己嗅探 + 显式回退；拒绝 UTF-32 BOM，Shift-JIS 用全角假名辅助评分；输出默认 UTF-8，`--output-encoding keep` 保留源编码 | chardet / 固定 UTF-8 | 阅读器与后续工具普遍吃 UTF-8，统一输出省去二次转码；代价是默认会改变源编码，需要原样保留时必须显式 `keep` |
+| 编码处理 | 输入自己嗅探 + 显式回退；拒绝 UTF-32 BOM；候选编码以 CJK 占比为主判据，全角假名按占比给 Shift-JIS 加分、半角假名扣分；输出默认 UTF-8，`--output-encoding keep` 保留源编码 | chardet / 固定 UTF-8 / 假名布尔优先 | 假名布尔项曾被 Big5 字节被 gb18030 误解码出的零星假名骗过，整本书静默变乱码（CJK 占比 0.18 vs 1.00 仍然落选）；改成占比加权后 8 句真实 Big5 样本全部识别正确。代价是几个字的超短样本仍可能判成 GB18030，可用 `--encoding` 兜底 |
 | 大文件 | 全量读入内存 | 流式分块 | OpenCC 的上下文判断跨行，分块会切断短语；30 MB 样本峰值 436 MB，≤120 MB 在 8 GB 机器可接受 |
-| 写盘 | 唯一随机临时文件 + 原子替换（不覆盖时硬链接抢占，不支持则 `O_EXCL` 占位）；覆盖时保留原文件模式 | 固定 `.tmp` + 直接覆盖 | 避免多进程写同一目标时串写；Windows 下替换冲突重试；失败清理临时文件，不意外收紧 POSIX 权限 |
+| 写盘 | 唯一随机临时文件 + 原子替换（不覆盖时硬链接抢占，不支持则 `O_EXCL` 占位）；覆盖时保留原文件模式，新建文件按 umask 还原常规权限 | 固定 `.tmp` + 直接覆盖 | 避免多进程写同一目标时串写；Windows 下替换冲突重试；失败清理临时文件，不意外收紧 POSIX 权限（`mkstemp` 的 0600 曾让新产物变成仅属主可读） |
 | 混合换行 | `--eol keep` 直接保持原文；检测风格只用于展示 | 统一成 LF 或 CRLF | 避免采样区外或少量混合换行被误规范化；要统一由 `--eol` 显式指定 |
 | BOM | 仅 UTF-8 / UTF-16 允许，其它编码请求 BOM 直接报错 | 静默丢弃 | 静默丢弃会让 CLI 显示「/ BOM」而实际没有，属于谎报 |
 | 命令行 | 标准库 argparse | click / typer | 零依赖、行为稳定，子命令与参数足够简单；代价是帮助信息排版一般 |
@@ -87,8 +89,9 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 | UTF-32 BOM | 明确拒绝，避免误当 UTF-16 后写出 NUL | 2 |
 | 单文件读写 `OSError` | 打印错误并继续后续文件，最后汇总失败数 | 2（有失败即整体失败） |
 | 输出文件已存在且无 `--force` | 写盘前预检，整批拒绝 | 2 |
-| 输出会覆盖另一份输入 | 写盘前整批拒绝，即使指定 `--force` | 2 |
-| 输入超过 120 MiB 且指定 `--strict-memory` | 读盘前提示并整批中止 | 2 |
+| 输出会覆盖另一份输入 | 写盘前整批拒绝，即使指定 `--force`；目录扫描时上次生成的 `原名.tag.txt` 会被跳过，显式点名的文件仍按此拒绝 | 2 |
+| 源语与目标语相同（已是目标语） | 打印「已是简体中文，跳过」，批次继续，其余文件照常处理 | 0 |
+| 输入超过 120 MiB 且指定 `--strict-memory` | 读盘前提示并整批中止；`detect` / `suggest` 只提示不中止 | 2 |
 | 多个输入会写到同一输出名 | 报重名并列出冲突来源 | 2 |
 | 不支持的 `--from/--to` 组合 | 列出支持组合 | 2 |
 | 目标编码不支持 BOM（如 gb18030 + `--bom yes`） | 报错并跳过该文件 | 2 |
@@ -104,7 +107,8 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 | 负例 | 非法字节、BOM 冲突、不支持方向、伪造符号/参数 | 同上 + `tests/test_docs_consistency.py` |
 | 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接 | `scripts/check_docs.py` |
 
-- 行覆盖率 100%（657 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
+- 行覆盖率 100%（722 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
+- 覆盖率不等于行为覆盖：Big5 误判曾是「每行都执行过、但没有任何断言」的盲区，现已补 8 句 Big5 正例与方向、BOM、样板上限等回归用例。
 - `unittest` 与 `pytest` 两种入口都能跑；CI 用 pytest，本地可用 unittest，不锁定工具。
 - 大文件不在单测里造 30 MB 数据，避免测试时长膨胀；真实小说作为手动验收样本。
 

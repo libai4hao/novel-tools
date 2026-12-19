@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -15,18 +16,19 @@ from .convert import (
     SOURCE_ALIASES,
     TARGET_NAMES,
     available_configs,
+    changed_lines,
     convert_text,
     detect_script,
     load_protect_words,
-    preview_pairs,
     resolve_config,
 )
 from .detect import analyze
-from .encoding import read_text, sniff_encoding, write_text
+from .encoding import normalize_encoding, read_text, write_text
 from .memory import check_file_size
 from .suggest import collect_candidates, rank_candidates
 
 TEXT_SUFFIXES = (".txt", ".md", ".text")
+UTF16_ENCODINGS = ("utf-16-le", "utf-16-be")
 TAG = {"s": "simp", "sp": "simp", "t": "trad", "tw": "tw", "hk": "hk"}
 # --config 直接指定配置时，输出标签跟随配置而不是 --to 的默认值
 CONFIG_TAGS = {
@@ -41,16 +43,32 @@ CONFIG_TAGS = {
     "s2hk": "hk",
     "t2hk": "hk",
 }
+# 本工具产出的文件名形态：原名.<标签>.txt
+GENERATED_NAME_RE = re.compile(r"^.+\.(?:simp|trad|tw|hk)\.(?:txt|md|text)$", re.IGNORECASE)
 
 
-def _expand(inputs: list[str], recursive: bool) -> list[Path]:
+def _looks_generated(path: Path) -> bool:
+    """判断文件名是否是本工具上次生成的产物（`原名.simp.txt` 之类）。"""
+    return GENERATED_NAME_RE.match(path.name) is not None
+
+
+def _expand(inputs: list[str], recursive: bool, skip_generated: bool = False) -> list[Path]:
+    """展开输入；`skip_generated` 用于目录扫描时跳过上次生成的输出。
+
+    只在 convert 里开启：对同一目录重跑 `convert -r` 时，`卷一.simp.txt` 会同时是
+    输入和另一份输入的输出，预检会整批拒绝。显式传入的文件不受影响。
+    """
     files: list[Path] = []
     for item in inputs:
         path = Path(item)
         if path.is_dir():
             pattern = "**/*" if recursive else "*"
             files.extend(
-                p for p in sorted(path.glob(pattern)) if p.is_file() and p.suffix.lower() in TEXT_SUFFIXES
+                p
+                for p in sorted(path.glob(pattern))
+                if p.is_file()
+                and p.suffix.lower() in TEXT_SUFFIXES
+                and not (skip_generated and _looks_generated(p))
             )
         elif path.is_file():
             files.append(path)
@@ -88,7 +106,7 @@ def _per_k(hits: int, cjk: int) -> float:
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
-    files = _expand(args.inputs, args.recursive)
+    files = _expand(args.inputs, args.recursive, skip_generated=True)
     multi = len(files) > 1
     protect = load_protect_words(args.protect) if args.protect else []
 
@@ -123,6 +141,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
     started = time.perf_counter()
     failures = 0
+    skipped = 0
     total_chars = 0.0
     total_secs = 0.0
 
@@ -130,34 +149,40 @@ def cmd_convert(args: argparse.Namespace) -> int:
         t0 = time.perf_counter()
         try:
             text, meta = read_text(src, args.encoding)
-        except (ValueError, OSError) as exc:
-            print(f"✗ {src.name}: {exc}", file=sys.stderr)
-            failures += 1
-            continue
 
-        source = args.from_mode
-        if source == "auto":
-            source = detect_script(text)
-        config = args.config or resolve_config(source, args.to)
+            source = args.from_mode
+            if source == "auto":
+                source = detect_script(text)
+            config = args.config or resolve_config(source, args.to)
+            if config is None:
+                # 源语与目标语一致：这不是错误，跳过即可，不能让整批停下来
+                print(f"· {src.name}: 已是{TARGET_NAMES.get(args.to, args.to)}，跳过")
+                skipped += 1
+                continue
 
-        converted = convert_text(text, config, protect)
-        target_eol = "keep" if args.eol == "keep" else args.eol
-        display_eol = meta.eol if args.eol == "keep" else target_eol
-        out_encoding = meta.encoding if args.output_encoding == "keep" else args.output_encoding
-        target_bom = meta.bom if args.bom == "keep" else args.bom == "yes"
-        if args.bom == "keep" and out_encoding != meta.encoding:
-            # 换编码时不沿用源文件 BOM，避免 GB18030 文本被写成 UTF-8 BOM 等意外
-            target_bom = False
+            converted = convert_text(text, config, protect)
+            target_eol = "keep" if args.eol == "keep" else args.eol
+            display_eol = meta.eol if args.eol == "keep" else target_eol
+            out_encoding = meta.encoding if args.output_encoding == "keep" else args.output_encoding
+            if out_encoding in UTF16_ENCODINGS:
+                if args.bom == "no":
+                    raise ValueError("UTF-16 输出必须带 BOM，否则本工具无法再读回；请去掉 --bom no")
+                target_bom = True  # 无 BOM 的 UTF-16 无法被 read_text 识别
+            else:
+                target_bom = meta.bom if args.bom == "keep" else args.bom == "yes"
+                if args.bom == "keep" and out_encoding != meta.encoding:
+                    # 换编码时不沿用源文件 BOM，避免 GB18030 文本被写成 UTF-8 BOM 等意外
+                    target_bom = False
 
-        if args.dry_run:
-            pairs = preview_pairs(text, converted)
-            print(f"· {src}  [{meta.encoding} -> {out_encoding} / {meta.eol}]  {config}  预览 {len(pairs)} 处变化")
-            for before, after in pairs:
-                print(f"    - {before.strip()[:90]}")
-                print(f"    + {after.strip()[:90]}")
-            continue
+            if args.dry_run:
+                total, pairs = changed_lines(text, converted, limit=5)
+                shown = f"（仅显示前 {len(pairs)} 处）" if total > len(pairs) else ""
+                print(f"· {src}  [{meta.encoding} -> {out_encoding} / {meta.eol}]  {config}  预览 {total} 处变化{shown}")
+                for before, after in pairs:
+                    print(f"    - {before.strip()[:90]}")
+                    print(f"    + {after.strip()[:90]}")
+                continue
 
-        try:
             write_text(
                 dst,
                 converted,
@@ -166,10 +191,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 eol=target_eol,
                 overwrite=args.force or args.in_place,
             )
-        except (OSError, ValueError) as exc:
+        except (ValueError, OSError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue
+
         elapsed = time.perf_counter() - t0
         total_secs += elapsed
         total_chars += len(text)
@@ -179,8 +205,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
         )
 
     if not args.dry_run:
+        done = len(files) - failures - skipped
+        skip_note = f"（另有 {skipped} 个已是目标语，跳过）" if skipped else ""
         print(
-            f"\n共 {len(files) - failures} 个文件，{int(total_chars):,} 字，"
+            f"\n共 {done} 个文件{skip_note}，{int(total_chars):,} 字，"
             f"转换耗时 {total_secs:.2f}s，总耗时 {time.perf_counter() - started:.2f}s"
         )
     return 0 if failures == 0 else 2
@@ -188,6 +216,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
 def cmd_detect(args: argparse.Namespace) -> int:
     files = _expand(args.inputs, args.recursive)
+    # 体检同样要全量读入，大文件先给内存提示
+    for src in files:
+        check_file_size(src, False)
     reports = []
     failures = 0
     for src in files:
@@ -234,6 +265,9 @@ def cmd_configs(_args: argparse.Namespace) -> int:
 
 def cmd_suggest(args: argparse.Namespace) -> int:
     files = _expand(args.inputs, args.recursive)
+    # suggest 还要额外维护窗口集合，大文件比 convert 更吃内存
+    for src in files:
+        check_file_size(src, False)
     counter: Counter[str] = Counter()
     failures = 0
     for src in files:
@@ -268,13 +302,14 @@ def _positive_int(value: str) -> int:
 
 
 OUTPUT_ENCODINGS = ("utf-8", "gb18030", "big5", "shift_jis", "utf-16-le", "utf-16-be")
-_ENCODING_ALIASES = {"utf8": "utf-8", "gbk": "gb18030", "utf16": "utf-16-le", "sjis": "shift_jis"}
 
 
 def _output_encoding(value: str) -> str:
     if value == "keep":
         return value
-    name = _ENCODING_ALIASES.get(value.lower(), value.lower())
+    name = normalize_encoding(value)
+    if name == "utf-16":  # 输出端必须明确字节序，否则写出时无法自描述
+        name = "utf-16-le"
     if name not in OUTPUT_ENCODINGS:
         raise argparse.ArgumentTypeError(
             f"不支持的输出编码 {value}；可选 {', '.join(OUTPUT_ENCODINGS)} 或 keep"

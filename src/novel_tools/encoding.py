@@ -28,6 +28,23 @@ _UNSUPPORTED_BOMS: tuple[tuple[bytes, str], ...] = (
 # UTF-16 只按 BOM 识别：无 BOM 时任何字节流都能“解码成功”，误判代价太高
 LEGACY_CANDIDATES = ("gb18030", "big5", "shift_jis")
 SNIFF_BYTES = 1 << 20  # 1 MiB 采样足够判断编码
+FULLWIDTH_KANA_BONUS = 1.5  # 全角假名占比对 Shift-JIS 的加分权重
+HALFWIDTH_KANA_PENALTY = 1.5  # 半角假名几乎只出现在字节误解码里
+
+# 输入 / 输出编码别名：统一在编码层归一，避免 CLI 与 IO 各自维护一份
+ENCODING_ALIASES = {
+    "utf8": "utf-8",
+    "utf-8-sig": "utf-8",
+    "gbk": "gb18030",
+    "gb2312": "gb18030",
+    "gb-2312": "gb18030",
+    "sjis": "shift_jis",
+    "shift-jis": "shift_jis",
+    "cp932": "shift_jis",
+    "utf16": "utf-16",
+    "utf-16le": "utf-16-le",
+    "utf-16be": "utf-16-be",
+}
 
 
 @dataclass
@@ -75,14 +92,43 @@ def _cjk_ratio(text: str) -> float:
     return cjk / (cjk + other)
 
 
-def _has_fullwidth_kana(text: str) -> bool:
-    return any(0x3040 <= ord(ch) <= 0x30FF or 0x31F0 <= ord(ch) <= 0x31FF for ch in text)
+def _kana_ratios(text: str) -> tuple[float, float]:
+    """返回 (全角假名占比, 半角假名占比)，空白不计入分母。"""
+    chars = [ch for ch in text if ch not in "\r\n\t"]
+    if not chars:
+        return 0.0, 0.0
+    total = len(chars)
+    fullwidth = sum(1 for ch in chars if 0x3040 <= ord(ch) <= 0x30FF or 0x31F0 <= ord(ch) <= 0x31FF)
+    halfwidth = sum(1 for ch in chars if 0xFF61 <= ord(ch) <= 0xFF9F)
+    return fullwidth / total, halfwidth / total
+
+
+def _legacy_score(encoding: str, text: str) -> float:
+    """候选编码的可信度打分：CJK 占比是主判据，假名只在 Shift-JIS 下加分。
+
+    早期实现把「是否含全角假名」当成最高优先级，结果 Big5 文本被 gb18030 误解码出
+    零星假名后会反超正确的 big5（CJK 占比 0.18 vs 1.00），整本书静默变乱码。
+    这里把假名改成按占比加分/扣分：真日文的假名占比通常在 0.2 以上，
+    而误解码产出的假名既少又常夹半角片假名。
+    """
+    score = _cjk_ratio(text)
+    fullwidth, halfwidth = _kana_ratios(text)
+    score -= HALFWIDTH_KANA_PENALTY * halfwidth
+    if encoding == "shift_jis":
+        score += FULLWIDTH_KANA_BONUS * fullwidth
+    return score
 
 
 def _decode_prefix(data: bytes, encoding: str) -> str:
-    """解码采样前缀；末尾被截断的多字节字符最多回退 7 字节。"""
+    """解码采样前缀；末尾被截断的多字节字符最多回退 7 字节。
+
+    回退不会把样本整个剥空：短样本被剥空后会“解码成功”成空串，
+    让任何字节流都能冒充 UTF-8，进而给出错误的 `--encoding` 提示。
+    """
+    if not data:
+        return ""
     last_error: UnicodeDecodeError | None = None
-    for trim in range(8):
+    for trim in range(min(8, len(data))):
         chunk = data[: len(data) - trim] if trim else data
         try:
             return chunk.decode(encoding)
@@ -108,14 +154,13 @@ def sniff_encoding(raw: bytes) -> tuple[str, bool]:
     except UnicodeDecodeError:
         pass
 
-    best_enc, best_score = "", (False, -1.0)
+    best_enc, best_score = "", float("-inf")
     for enc in LEGACY_CANDIDATES:
         try:
             text = _decode_prefix(sample, enc)
         except (UnicodeDecodeError, LookupError):
             continue
-        # 全角假名是日文 Shift-JIS 的强特征；半角假名可能是 GB 字节的误解码
-        score = (_has_fullwidth_kana(text), _cjk_ratio(text))
+        score = _legacy_score(enc, text)
         if score > best_score:
             best_enc, best_score = enc, score
 
@@ -156,6 +201,31 @@ def _line_count(text: str) -> int:
     return breaks + (0 if text.endswith(("\r", "\n")) else 1)
 
 
+def normalize_encoding(name: str) -> str:
+    """把编码别名归一成内部名字；表里没有的只做小写直通。"""
+    lowered = name.strip().lower()
+    return ENCODING_ALIASES.get(lowered, lowered)
+
+
+def _resolve_explicit(encoding: str, raw: bytes) -> tuple[str, bool]:
+    """处理 `--encoding` 指定的编码：归一别名，并判定 BOM。
+
+    `utf-16` 不带字节序信息，只能靠 BOM 定夺；无 BOM 时直接报错，
+    而不是让某个平台默认值猜一个方向。
+    """
+    encoding = normalize_encoding(encoding)
+    for candidate_bom, candidate_enc in _BOMS:
+        if candidate_enc == encoding and raw.startswith(candidate_bom):
+            return encoding, True
+    if encoding == "utf-16":
+        if raw.startswith(b"\xff\xfe"):
+            return "utf-16-le", True
+        if raw.startswith(b"\xfe\xff"):
+            return "utf-16-be", True
+        raise ValueError("utf-16 需要 BOM 才能确定字节序；请用 --encoding utf-16-le 或 utf-16-be")
+    return encoding, False
+
+
 def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
     """读取全文，按需自动识别编码；解码失败时给出明确提示。"""
     path = Path(path)
@@ -164,15 +234,7 @@ def read_text(path: str | Path, encoding: str = "auto") -> tuple[str, TextMeta]:
     if encoding == "auto":
         encoding, bom = sniff_encoding(raw)
     else:
-        encoding = encoding.lower()
-        if encoding in ("utf-8", "utf8"):
-            encoding = "utf-8"
-        elif encoding in ("gbk", "gb2312", "gb18030"):
-            encoding = "gb18030"
-        for candidate_bom, candidate_enc in _BOMS:
-            if candidate_enc == encoding and raw.startswith(candidate_bom):
-                bom = True
-                break
+        encoding, bom = _resolve_explicit(encoding, raw)
 
     try:
         text = raw.decode(encoding)
@@ -206,20 +268,29 @@ def _apply_eol(text: str, eol: str) -> str:
     return text
 
 
+BOM_ENCODINGS = ("utf-8", "utf-16-le", "utf-16-be")
+
+
 def encode_text(text: str, encoding: str, bom: bool, eol: str = "keep") -> bytes:
-    """按目标编码 / BOM / 换行规则产出字节串。"""
+    """按目标编码 / BOM / 换行规则产出字节串。
+
+    只认带字节序的 UTF-16 名字：`utf-16` 交给 Python 编解码器会**自带 BOM**，
+    与 `--bom no` 的语义冲突，因此在入口就归一成 LE/BE。
+    """
     payload = text if eol == "keep" else _apply_eol(text, eol)
-    codec = "utf-8" if encoding in ("utf-8", "utf8") else encoding
-    data = payload.encode(codec)
-    if bom and codec not in ("utf-8", "utf-16-le", "utf-16-be"):
+    codec = normalize_encoding(encoding)
+    if codec == "utf-16":  # 无字节序信息，默认小端，与 BOM 字节序一致
+        codec = "utf-16-le"
+    if bom and codec not in BOM_ENCODINGS:
         raise ValueError(f"{codec} 不支持 BOM，请用 --bom no 或改用 UTF-8")
-    if bom and codec == "utf-8":
+    data = payload.encode(codec)
+    if not bom:
+        return data
+    if codec == "utf-8":
         return b"\xef\xbb\xbf" + data
-    if bom and codec == "utf-16-le":
+    if codec == "utf-16-le":
         return b"\xff\xfe" + data
-    if bom and codec == "utf-16-be":
-        return b"\xfe\xff" + data
-    return data
+    return b"\xfe\xff" + data
 
 
 def _replace_with_retry(src: Path, dst: Path, attempts: int = 20, delay: float = 0.02) -> None:
@@ -252,6 +323,18 @@ LINK_UNSUPPORTED_ERRNOS = frozenset(
 
 def _exists_error(path: Path) -> FileExistsError:
     return FileExistsError(f"{path} 已存在，使用 --force 覆盖")
+
+
+def _read_umask() -> int:
+    """读取进程 umask（不可避免要短暂改写全局值，放在导入期单线程完成）。"""
+    current = os.umask(0o022)
+    os.umask(current)
+    return current
+
+
+# `tempfile.mkstemp` 固定建 0600 的临时文件；新目标若直接沿用，产出会变成仅属主可读。
+# 按 umask 还原常规权限，覆盖已有文件时仍然保留原模式。
+DEFAULT_FILE_MODE = 0o666 & ~_read_umask()
 
 
 def _claim_target(tmp: Path, path: Path) -> None:
@@ -309,8 +392,7 @@ def write_text(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if original_mode is not None:
-            os.chmod(tmp, original_mode)
+        os.chmod(tmp, original_mode if original_mode is not None else DEFAULT_FILE_MODE)
         if overwrite:
             _replace_with_retry(tmp, path)
         else:

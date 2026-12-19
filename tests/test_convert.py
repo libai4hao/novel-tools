@@ -7,6 +7,7 @@ from pathlib import Path
 from novel_tools.convert import (
     _converter,
     available_configs,
+    changed_lines,
     convert_text,
     detect_script,
     load_protect_words,
@@ -99,6 +100,12 @@ class ConvertTest(unittest.TestCase):
             resolve_config("tw", "hk")
         self.assertIn("支持的组合", str(ctx.exception))
 
+    def test_resolve_identity_needs_no_conversion(self):
+        # 同向不是错误：已简体的输入在 --to s 下应跳过，而不是让整批失败
+        for code in ("s", "t"):
+            with self.subTest(code=code):
+                self.assertIsNone(resolve_config(code, code))
+
     def test_bad_opencc_config(self):
         with self.assertRaises(ValueError) as ctx:
             _converter("t2jp")
@@ -126,6 +133,15 @@ class ConvertTest(unittest.TestCase):
 
     def test_preview_pairs_no_change(self):
         self.assertEqual(preview_pairs("甲\n乙", "甲\n乙"), [])
+
+    def test_changed_lines_reports_total_beyond_limit(self):
+        # --dry-run 以前把 5 条上限当总数，实际改 50 行也只报“5 处变化”
+        old = "\n".join(f"行{i}" for i in range(50))
+        new = "\n".join(f"列{i}" for i in range(50))
+        total, pairs = changed_lines(old, new, limit=5)
+        self.assertEqual(total, 50)
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(changed_lines("甲\n乙", "甲\n丙", limit=None), (1, [("乙", "丙")]))
 
     def test_configs_available(self):
         configs = available_configs()

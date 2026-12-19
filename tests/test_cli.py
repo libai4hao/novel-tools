@@ -209,6 +209,15 @@ class CliTest(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             main(["convert", str(FIXTURE), "--to", "s", "--output-encoding", "latin-1"])
 
+    def test_utf16_output_encoding_alias_normalized(self):
+        # 输出端不许出现无字节序的 utf-16（写出后无法自描述）
+        from novel_tools.cli import _output_encoding
+
+        self.assertEqual(_output_encoding("utf16"), "utf-16-le")
+        self.assertEqual(_output_encoding("UTF-16"), "utf-16-le")
+        self.assertEqual(_output_encoding("sjis"), "shift_jis")
+        self.assertEqual(_output_encoding("keep"), "keep")
+
     def test_mixed_eol_preserved(self):
         src = self.dir / "mixed.txt"
         src.write_bytes("第一行\r\n第二行\n第三行\r\n".encode("utf-8"))
@@ -248,6 +257,71 @@ class CliTest(unittest.TestCase):
         code, output = run_cli(["convert", str(src), "--to", "sp"])
         self.assertEqual(code, 2)
         self.assertIn("不支持从", output)
+
+    def test_same_direction_file_is_skipped_in_batch(self):
+        # 回归：已简体的文件让 resolve_config 抛错，曾把整批打成 exit 2 且只写半个目录
+        trad = self._write("a.txt", "他拿起那本舊書，翻了幾頁。")
+        simp = self._write("b.txt", "他拿起那本旧书，翻了几页。")
+        trad2 = self._write("c.txt", "她說：「你來了。」我點頭。")
+        out = self.dir / "out"
+        code, output = run_cli(["convert", str(trad), str(simp), str(trad2), "-o", str(out), "--force"])
+        self.assertEqual(code, 0)
+        self.assertIn("已是简体中文，跳过", output)
+        self.assertEqual({p.name for p in out.iterdir()}, {"a.simp.txt", "c.simp.txt"})
+        self.assertIn("跳过", output.splitlines()[-1])
+
+    def test_default_convert_on_simplified_input_succeeds(self):
+        src = self._write("简体书.txt", "他走进酒馆，点了一碗面。")
+        code, output = run_cli(["convert", str(src)])
+        self.assertEqual(code, 0)
+        self.assertIn("跳过", output)
+        self.assertFalse((src.parent / "简体书.simp.txt").exists())
+
+    def test_utf16_output_carries_bom_and_reads_back(self):
+        src = self._write("u.txt", "繁體測試。")
+        out = self.dir / "out"
+        code, _ = run_cli(["convert", str(src), "-o", str(out), "--output-encoding", "utf-16-le", "--force"])
+        self.assertEqual(code, 0)
+        dst = out / "u.simp.txt"
+        self.assertTrue(dst.read_bytes().startswith(b"\xff\xfe"))
+        text, meta = read_text(dst)
+        self.assertEqual((meta.encoding, meta.bom, text), ("utf-16-le", True, "繁体测试。"))
+
+    def test_utf16_output_rejects_explicit_no_bom(self):
+        src = self._write("u.txt", "繁體測試。")
+        out = self.dir / "out"
+        code, output = run_cli(
+            ["convert", str(src), "-o", str(out), "--output-encoding", "utf-16-be", "--bom", "no", "--force"]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("UTF-16 输出必须带 BOM", output)
+        self.assertFalse(out.exists())
+
+    def test_dry_run_reports_total_not_preview_limit(self):
+        body = "\n".join(f"第{i}行 這個問題很大" for i in range(40)) + "\n"
+        src = self._write("dry.txt", body)
+        code, output = run_cli(["convert", str(src), "--dry-run", "--from", "t", "--to", "s"])
+        self.assertEqual(code, 0)
+        self.assertIn("预览 40 处变化", output)
+        self.assertIn("仅显示前 5 处", output)
+
+    def test_rerun_over_directory_ignores_generated_outputs(self):
+        novels = self.dir / "novels"
+        self._write("novels/卷一.txt", "第一章　開端\n　　夜色漸深。")
+        self._write("novels/卷二.txt", "第二章　風起\n　　山雨欲來。")
+        for _ in range(2):
+            code, output = run_cli(["convert", str(novels), "-r", "--force"])
+            self.assertEqual(code, 0, output)
+        self.assertEqual(
+            {p.name for p in novels.iterdir()}, {"卷一.txt", "卷一.simp.txt", "卷二.txt", "卷二.simp.txt"}
+        )
+
+    def test_explicit_generated_name_still_processed(self):
+        # 跳过只作用于目录扫描：用户点名要转的文件照常处理
+        src = self._write("a.simp.txt", "舊書翻了幾頁。")
+        code, _ = run_cli(["convert", str(src), "--from", "t", "--to", "s", "--force"])
+        self.assertEqual(code, 0)
+        self.assertTrue((src.parent / "a.simp.simp.txt").exists())
 
     def test_batch_continues_after_failure(self):
         good = self._write("good.txt", "穿界門。", encoding="gb18030")
@@ -542,6 +616,21 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("不支持的编码", output)
         self.assertNotIn("Traceback", output)
+
+    def test_detect_warns_on_large_file(self):
+        src = self._write("big.txt", "穿界門。")
+        with patch("novel_tools.memory.LARGE_FILE_BYTES", 1):
+            code, output = run_cli(["detect", str(src)])
+        self.assertEqual(code, 0)
+        self.assertIn("预计峰值内存", output)
+        self.assertIn("结论:", output)
+
+    def test_suggest_warns_on_large_file(self):
+        src = self._write("big.txt", "穿界門。")
+        with patch("novel_tools.memory.LARGE_FILE_BYTES", 1):
+            code, output = run_cli(["suggest", str(src), "--plain"])
+        self.assertEqual(code, 0)
+        self.assertIn("预计峰值内存", output)
 
     def test_detect_directory_json_multiple(self):
         a = self._write("d/a.txt", "穿界門。")

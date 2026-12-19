@@ -13,6 +13,20 @@ from pathlib import Path
 
 CHAPTER_RE = re.compile(r"^\s{0,4}第\s*[0-9零一二三四五六七八九十百千万两]{1,9}\s*[章節节回話话卷集部篇]", re.MULTILINE)
 INDENT_RE = re.compile(r"^\u3000\u3000", re.MULTILINE)
+SAMPLE_LIMIT = 40  # 样例只展示前 40 个不同证据字
+
+
+def _is_cjk(code: int) -> bool:
+    """汉字判定：BMP 基本区 / 扩展 A / 兼容区 / 扩展 B 及以后。
+
+    证据字表里含 354 个 BMP 之外的繁体字；分母只数 BMP 会让每千字命中率超过 1000。
+    """
+    return (
+        0x3400 <= code <= 0x4DBF
+        or 0x4E00 <= code <= 0x9FFF
+        or 0xF900 <= code <= 0xFAFF
+        or 0x20000 <= code <= 0x3FFFF
+    )
 
 
 def _dict_dir() -> Path:
@@ -114,15 +128,16 @@ def analyze(path: str | Path, text: str, meta=None) -> Report:
     trad_only, simp_only = char_sets()
     cjk = 0
     trad = simp = 0
-    sample = ""
+    sample: list[str] = []
+    seen_sample: set[str] = set()
     for ch in text:
-        code = ord(ch)
-        if 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+        if _is_cjk(ord(ch)):
             cjk += 1
         if ch in trad_only:
             trad += 1
-            if ch not in sample:
-                sample += ch
+            if ch not in seen_sample and len(seen_sample) < SAMPLE_LIMIT:
+                seen_sample.add(ch)
+                sample.append(ch)
         elif ch in simp_only:
             simp += 1
 
@@ -140,5 +155,5 @@ def analyze(path: str | Path, text: str, meta=None) -> Report:
         trad_hits=trad,
         simp_hits=simp,
         verdict=_verdict(cjk, trad, simp),
-        sample=sample,
+        sample="".join(sample) + ("…" if len(seen_sample) >= SAMPLE_LIMIT else ""),
     )

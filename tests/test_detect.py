@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from novel_tools.detect import _load_pairs, _verdict, analyze, char_sets
+from novel_tools.detect import SAMPLE_LIMIT, _load_pairs, _verdict, analyze, char_sets
 
 FIXTURE = Path(__file__).parent / "fixtures" / "繁体样例.txt"
 
@@ -61,6 +61,24 @@ class AnalyzeTest(unittest.TestCase):
         report = analyze("memory", "門門，酒館。走進。")
         self.assertIsInstance(report.sample, str)
         self.assertEqual(report.sample, "門館進")
+
+    def test_sample_is_capped(self):
+        # 真实繁体书会把全部不同证据字（最多 4098 个）挤进一行
+        text = "".join(sorted(char_sets()[0])[: SAMPLE_LIMIT + 50]) * 2
+        report = analyze("memory", text)
+        self.assertTrue(report.sample.endswith("…"))
+        self.assertEqual(len(report.sample), SAMPLE_LIMIT + 1)
+
+    def test_dedupes_sample_by_first_occurrence(self):
+        report = analyze("memory", "門門，館館。門")
+        self.assertEqual(report.sample, "門館")
+
+    def test_supplementary_plane_chars_count_as_cjk(self):
+        # 证据字含 354 个 BMP 之外的繁体字；分母只数 BMP 会让每千字命中率超过 1000
+        text = "𪙏" * 100 + "水" * 100
+        report = analyze("memory", text)
+        self.assertEqual(report.cjk, 200)
+        self.assertLessEqual(report.trad_hits * 1000 / report.cjk, 1000)
 
     def test_traditional_fixture(self):
         report = analyze(FIXTURE, FIXTURE.read_text(encoding="utf-8"))

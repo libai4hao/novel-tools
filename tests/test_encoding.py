@@ -14,16 +14,32 @@ from pathlib import Path
 from unittest.mock import patch
 
 from novel_tools.encoding import (
+    DEFAULT_FILE_MODE,
     SNIFF_BYTES,
     TextMeta,
     _cjk_ratio,
     _decode_prefix,
+    _kana_ratios,
+    _legacy_score,
     _replace_with_retry,
     encode_text,
+    normalize_encoding,
     read_text,
     sniff_encoding,
     sniff_eol,
     write_text,
+)
+
+# 8 条真实繁体句，编码成 Big5 后必须全部识别为 big5（曾被误判成 gb18030 而静默乱码）
+BIG5_SENTENCES = (
+    "她說：「你來了。」我點頭，走進屋裡坐下。",
+    "外頭的雨下得很大，街上沒什麼人。",
+    "他拿起那本舊書，翻了幾頁，忽然想起少年時的事。",
+    "繁體中文測試，這是一段用來檢查編碼判斷的句子。",
+    "第一章　開端\n　　夜色漸深，風從山谷裡吹過來，帶著一點涼意。",
+    "我有一扇穿界門，門後的酒館裡有人在唱戲。",
+    "這件事說來話長，你先坐下喝杯茶慢慢聽。",
+    "她把信摺好放進抽屜，轉身看著窗外的樹影。",
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "繁体样例.txt"
@@ -47,6 +63,41 @@ class SniffTest(unittest.TestCase):
     def test_shift_jis_with_kana(self):
         raw = "日本語の文章です。\n".encode("shift_jis")
         self.assertEqual(sniff_encoding(raw), ("shift_jis", False))
+
+    def test_shift_jis_without_dominant_kana(self):
+        # 假名占比不高的日文仍要靠假名特征取胜，不能被 gb18030 的“高 CJK 占比”抢走
+        raw = "彼は古い本を手に取って、何ページかめくった。".encode("shift_jis")
+        self.assertEqual(sniff_encoding(raw)[0], "shift_jis")
+
+    def test_big5_is_not_misread_as_gb18030(self):
+        # 回归：全角假名布尔项压过 CJK 占比时，6/8 句 Big5 会被 gb18030 静默误解码
+        for sentence in BIG5_SENTENCES:
+            with self.subTest(sentence=sentence[:8]):
+                raw = sentence.encode("big5")
+                self.assertEqual(sniff_encoding(raw), ("big5", False))
+
+    def test_big5_file_reads_back_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "big5.txt"
+            src.write_bytes(BIG5_SENTENCES[0].encode("big5"))
+            text, meta = read_text(src)
+        self.assertEqual(meta.encoding, "big5")
+        self.assertEqual(text, BIG5_SENTENCES[0])
+
+    def test_legacy_score_prefers_correct_decode(self):
+        raw = BIG5_SENTENCES[0].encode("big5")
+        gb_text = raw.decode("gb18030")
+        big5_text = raw.decode("big5")
+        self.assertGreater(_legacy_score("big5", big5_text), _legacy_score("gb18030", gb_text))
+        self.assertEqual(_legacy_score("big5", big5_text), 1.0)
+
+    def test_halfwidth_kana_is_penalised(self):
+        # 半角片假名几乎只出现在 Big5 字节被 Shift-JIS 误解码的结果里
+        self.assertEqual(_kana_ratios("あア漢"), (2 / 3, 0.0))
+        self.assertEqual(_kana_ratios("ｱｲ漢"), (0.0, 2 / 3))
+        self.assertEqual(_kana_ratios(""), (0.0, 0.0))
+        self.assertEqual(_kana_ratios("\r\n\t"), (0.0, 0.0))
+        self.assertLess(_legacy_score("shift_jis", "ｱｲ漢字"), _legacy_score("shift_jis", "漢字"))
 
     def test_utf32_bom_is_rejected(self):
         for bom, encoding in ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be")):
@@ -92,6 +143,16 @@ class SniffTest(unittest.TestCase):
         raw = text.encode("utf-8") + b"\xe7"
         self.assertEqual(_decode_prefix(raw, "utf-8"), text)
 
+    def test_decode_prefix_never_empties_short_sample(self):
+        # 回归：短样本被剥空后会“解码成功”成空串，让 GB18030 的「你」冒充 UTF-8
+        with self.assertRaises(UnicodeDecodeError):
+            _decode_prefix(b"\xc4\xe3", "utf-8")
+        self.assertEqual(_decode_prefix(b"", "utf-8"), "")
+        self.assertEqual(_decode_prefix(b"\xc4\xe3", "gb18030"), "你")
+
+    def test_short_gb18030_sample_detected(self):
+        self.assertEqual(sniff_encoding(b"\xc4\xe3"), ("gb18030", False))
+
 
 class ReadWriteTest(unittest.TestCase):
     def setUp(self):
@@ -131,6 +192,19 @@ class ReadWriteTest(unittest.TestCase):
     def test_bom_rejected_for_gb18030(self):
         with self.assertRaises(ValueError):
             encode_text("中文", "gb18030", bom=True)
+
+    def test_utf16_alias_does_not_smuggle_bom(self):
+        # Python 的 utf-16 编解码器自带 BOM，必须归一成 LE 才能让 --bom no 名副其实
+        self.assertEqual(encode_text("甲", "utf16", bom=False), "甲".encode("utf-16-le"))
+        self.assertEqual(encode_text("甲", "utf16", bom=True), b"\xff\xfe" + "甲".encode("utf-16-le"))
+        self.assertEqual(encode_text("甲", "utf-16", bom=True), b"\xff\xfe" + "甲".encode("utf-16-le"))
+
+    def test_normalize_encoding_aliases(self):
+        self.assertEqual(normalize_encoding("utf8"), "utf-8")
+        self.assertEqual(normalize_encoding("GBK"), "gb18030")
+        self.assertEqual(normalize_encoding("sjis"), "shift_jis")
+        self.assertEqual(normalize_encoding(" utf16 "), "utf-16")
+        self.assertEqual(normalize_encoding("big5"), "big5")
 
     def test_read_fixture(self):
         text, meta = read_text(FIXTURE)
@@ -184,6 +258,20 @@ class ReadWriteTest(unittest.TestCase):
         write_text(dst, text, meta.encoding, meta.bom, meta.eol)
         self.assertEqual(dst.read_bytes(), src.read_bytes())
 
+    def test_utf16_alias_resolves_byte_order_from_bom(self):
+        for bom, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+            with self.subTest(codec=codec):
+                src = self.dir / f"{codec}.txt"
+                src.write_bytes(bom + "繁體".encode(codec))
+                text, meta = read_text(src, "utf16")
+                self.assertEqual((text, meta.encoding, meta.bom), ("繁體", codec, True))
+
+    def test_utf16_alias_without_bom_is_rejected(self):
+        src = self.dir / "utf16-nobom.txt"
+        src.write_bytes("繁體".encode("utf-16-le"))
+        with self.assertRaisesRegex(ValueError, "BOM"):
+            read_text(src, "utf16")
+
     def test_decode_failure_message(self):
         src = self.dir / "broken.txt"
         src.write_bytes(b"\xff\xfe\x00\x00")
@@ -220,6 +308,14 @@ class ReadWriteTest(unittest.TestCase):
         dst.chmod(0o640)
         write_text(dst, "新", "utf-8", overwrite=True)
         self.assertEqual(stat.S_IMODE(dst.stat().st_mode), 0o640)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file mode semantics")
+    def test_new_file_uses_umask_not_mkstemp_0600(self):
+        # mkstemp 建的是 0600；新产出不该变成仅属主可读
+        dst = self.dir / "fresh.txt"
+        write_text(dst, "新", "utf-8")
+        self.assertEqual(stat.S_IMODE(dst.stat().st_mode), DEFAULT_FILE_MODE)
+        self.assertTrue(DEFAULT_FILE_MODE & 0o044, oct(DEFAULT_FILE_MODE))
 
     def test_meta_as_dict(self):
         meta = TextMeta(encoding="utf-8", bom=False, eol="lf", size=10, lines=2)

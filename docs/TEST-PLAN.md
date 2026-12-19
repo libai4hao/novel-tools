@@ -2,8 +2,8 @@
 
 | 项 | 值 |
 |---|---|
-| 项目版本 | `0.2.0`（默认输出 UTF-8） |
-| 文档版本 | `1.4`（2026-11-27） |
+| 项目版本 | `0.2.1`（默认输出 UTF-8） |
+| 文档版本 | `1.5`（2026-11-28） |
 | 依据 | 仓库 `main` 源码、`README.md`、`docs/ARCHITECTURE.md`、`docs/TECH-STACK.md`、`docs/CODE-MAP.md`、`tests/`、CI 配置，以及 30 MB 级小说样本 |
 | 测试类型 | 单元测试、CLI 集成测试、编码/文件往返、大文件验收、文档一致性检查、并发与故障注入 |
 
@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 165 个用例纳入回归（Windows 为 164 passed / 1 skipped，跳过 POSIX 权限用例）。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 194 个用例纳入回归（Windows 为 192 passed / 2 skipped，跳过 POSIX 权限用例）。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -85,8 +85,13 @@ python -m compileall -q src tests scripts        # 语法编译
 | ENC-011 | UTF-16 LE/BE 带 BOM 读回 | 解码正确，BOM 与换行往返一致 | `test_utf16_le_roundtrip`、`test_bom_for_utf16` |
 | ENC-012 | 显式 `utf8` + BOM | 先归一别名再判 BOM，BOM 被剥离 | `test_explicit_utf8_with_bom` |
 | ENC-013 | 未知输入编码 | 抛 `ValueError`；CLI 返回 2 且无 traceback | `test_unknown_encoding_raises_value_error`、`test_invalid_input_encoding_returns_clean_error` |
-| ENC-014 | Shift-JIS 日文 | 全角假名作为强特征，避免误判 GB18030 | `test_shift_jis_with_kana` |
+| ENC-014 | Shift-JIS 日文 | 全角假名占比高时判为 Shift-JIS；假名占比不高时也不能被 gb18030 抢走 | `test_shift_jis_with_kana`、`test_shift_jis_without_dominant_kana` |
 | ENC-015 | UTF-32 LE/BE BOM | 明确抛 `ValueError`，不误当 UTF-16 留下 NUL | `test_utf32_bom_is_rejected` |
+| ENC-016 | 8 句真实 Big5 | 全部识别为 big5，文件读回原文（回归：曾被 gb18030 静默误解码） | `test_big5_is_not_misread_as_gb18030`、`test_big5_file_reads_back_intact`、`test_legacy_score_prefers_correct_decode` |
+| ENC-017 | 半角假名 | 计入扣分项，不参与 Shift-JIS 加分 | `test_halfwidth_kana_is_penalised` |
+| ENC-018 | 采样前缀 ≤7 字节 | 回退不把样本剥空，短样本不被误认成 UTF-8 | `test_decode_prefix_never_empties_short_sample`、`test_short_gb18030_sample_detected` |
+| ENC-019 | `utf16` 别名 | 读写都归一成 LE/BE；`--bom no` 不再被 codec 自带 BOM 破坏；无 BOM 输入明确报错 | `test_utf16_alias_does_not_smuggle_bom`、`test_utf16_alias_resolves_byte_order_from_bom`、`test_utf16_alias_without_bom_is_rejected` |
+| ENC-020 | 编码别名归一 | `utf8` / `GBK` / `sjis` / `utf16` 统一到内部名字，CLI 与 IO 共用一份表 | `test_normalize_encoding_aliases` |
 
 ### 4.2 换行、原子写入与覆盖策略
 
@@ -107,6 +112,7 @@ python -m compileall -q src tests scripts        # 语法编译
 | IO-013 | 降级路径替换失败 | 删除空占位符，目标不留空文件；其他 errno 不吞掉 | `test_fallback_removes_placeholder_when_replace_fails`、`test_link_error_other_than_unsupported_is_reraised` |
 | IO-014 | 覆盖已有文件 | 原子替换后保留原 POSIX 文件模式 | `test_overwrite_preserves_file_mode` |
 | IO-015 | CR-only 文本 | 行数正确，兼容有 / 无末尾换行 | `test_cr_only_line_count` |
+| IO-016 | 新建输出文件 | 按 `0o666 & ~umask` 落权限，不沿用 `mkstemp` 的 0600 | `test_new_file_uses_umask_not_mkstemp_0600` |
 
 ### 4.3 繁简转换与专名保护
 
@@ -137,6 +143,9 @@ python -m compileall -q src tests scripts        # 语法编译
 | DET-006 | 全角缩进 | 统计两全角空格开头的段落 | 同上 |
 | DET-007 | JSON 输出 | 字段可解析、数值一致 | `test_detect_json`、`test_detect_directory_json_multiple` |
 | DET-008 | 解码失败 | 返回退出码 2，不返回“0 汉字” | `test_detect_decode_failure_returns_2` |
+| DET-009 | 样例繁体字 | 去重、上限 40 个，超出以 `…` 结尾 | `test_sample_is_capped`、`test_dedupes_sample_by_first_occurrence` |
+| DET-010 | 扩展 B 汉字 | 计入汉字分母，每千字命中率不超过 1000 | `test_supplementary_plane_chars_count_as_cjk` |
+| DET-011 | 大文件体检 | 与 convert 一样先提示预计内存 | `test_detect_warns_on_large_file` |
 
 ### 4.5 CLI 集成
 
@@ -157,6 +166,12 @@ python -m compileall -q src tests scripts        # 语法编译
 | CLI-013 | 输入超过 120 MiB | 默认提示预计内存/耗时并继续；`--strict-memory` 报错且不产出文件 | `test_large_input_warns_but_continues`、`test_strict_memory_aborts_before_writing` |
 | CLI-014 | 输出编码 | 默认转 UTF-8；`--output-encoding keep` 保留 GB18030；换编码不沿用源 BOM；非法编码被拒绝 | `test_gb18030_roundtrip`、`test_output_encoding_keep_preserves_source`、`test_transcode_drops_source_bom`、`test_invalid_output_encoding_rejected` |
 | CLI-015 | GBK stdout | 状态字符不可编码时转义，批量转换仍全部完成并返回 0 | `test_gbk_stdout_does_not_abort_batch`、`test_stdio_configuration_ignores_reconfigure_errors` |
+| CLI-016 | 同向文件混排 | 已是目标语时打印跳过、批次继续、其余文件照常写出，退出码 0 | `test_same_direction_file_is_skipped_in_batch`、`test_default_convert_on_simplified_input_succeeds` |
+| CLI-017 | UTF-16 输出 | 强制写 BOM 且能再读回；`--bom no` 明确报错而不是产出坏文件 | `test_utf16_output_carries_bom_and_reads_back`、`test_utf16_output_rejects_explicit_no_bom` |
+| CLI-018 | `--dry-run` 总数 | 报真实变化行数，另注明只显示前 5 处 | `test_dry_run_reports_total_not_preview_limit`、`test_changed_lines_reports_total_beyond_limit` |
+| CLI-019 | 同一目录重跑 `-r` | 目录扫描跳过上次生成的 `原名.tag.txt`；显式点名的同名文件仍处理 | `test_rerun_over_directory_ignores_generated_outputs`、`test_explicit_generated_name_still_processed` |
+| CLI-020 | 输出编码别名 | `utf16` / `sjis` 归一后再校验，`keep` 直通 | `test_utf16_output_encoding_alias_normalized` |
+| CLI-021 | `suggest` 大文件 | 与 convert 一样先提示预计内存 | `test_suggest_warns_on_large_file` |
 
 ### 4.6 保护词候选
 
@@ -167,6 +182,8 @@ python -m compileall -q src tests scripts        # 语法编译
 | SUG-003 | 标点 / 虚词边界 | 不跨标点拼词，两端虚词被过滤 | `test_window_stops_at_punctuation` |
 | SUG-004 | `--plain` / 无候选 | 纯词表可直接保存；无候选给出说明且退出码 0 | `test_suggest_plain_output`、`test_suggest_without_candidates` |
 | SUG-005 | 同一窗口含多个证据字 | 每次出现只计数一次；不同位置的重复片段分别计数 | `test_window_is_counted_once_per_occurrence` |
+| SUG-006 | 长片段与短片段次数不同 | 不互相覆盖，两条都保留 | `test_suppression_only_within_same_count` |
+| SUG-007 | 数万候选 | 排序在线性量级完成（旧实现 O(n²)，3.6 万候选约 60 s） | `test_rank_scales_to_many_candidates` |
 
 ## 5 大文件验收
 
@@ -248,8 +265,8 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **164 passed / 1 skipped**（Windows 跳过 POSIX 权限用例，约 9 s） |
-| 覆盖率 | **657 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pytest -q` | **192 passed / 2 skipped**（Windows 跳过 POSIX 权限与 umask 用例，约 8 s） |
+| 覆盖率 | **722 条语句，0 miss，100%**（门槛 95%） |
 | `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
@@ -272,8 +289,8 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 项 | 1.0 | 1.4（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 164 passed / 1 skipped（POSIX 权限用例） |
-| 覆盖率 | 未验证 | 657 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 192 passed / 2 skipped（POSIX 权限 / umask 用例） |
+| 覆盖率 | 未验证 | 722 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
@@ -299,16 +316,28 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 | P1（1.4） | 编码与行数边界 | 已修复：UTF-32 BOM 提前拒绝、Shift-JIS 全角假名强特征、CR-only 统一行数统计 |
 | P1（1.4） | 批处理 I/O 异常 | 已修复：convert / detect / suggest 逐文件捕获 OSError 并续跑 |
 | P2（1.4） | 候选重复计数 | 已修复：候选窗口按 `(start, size)` 去重 |
+| P0（1.5） | Big5 被静默识别成 GB18030 | 已修复：打分改为 CJK 占比为主、假名按占比加减分；8 句真实 Big5 全部识别正确（ENC-016/017） |
+| P0（1.5） | 同向文件击穿整批 | 已修复：`resolve_config` 同向返回 `None`，逐文件跳过并计数；批次继续（CLI-016） |
+| P1（1.5） | UTF-16 输出无 BOM 读不回来 | 已修复：UTF-16 输出强制 BOM，`--bom no` 明确报错（CLI-017、ENC-019） |
+| P1（1.5） | `rank_candidates` 二次复杂度 | 已修复：按次数分组 + 子串集合查表，3.6 万候选 60 s → 0.15 s（SUG-007） |
+| P2（1.5） | 采样前缀被剥空、短样本误判 UTF-8 | 已修复：回退不越过样本开头（ENC-018） |
+| P2（1.5） | `--dry-run` 把 5 条上限当总数 | 已修复：`changed_lines` 返回真实总数（CLI-018） |
+| P2（1.5） | 样例繁体字无上限、每千字命中率可超 1000 | 已修复：样例上限 40 且去重；汉字分母纳入扩展区（DET-009/010） |
+| P2（1.5） | 新产出文件仅属主可读（0600） | 已修复：新建文件按 `0o666 & ~umask` 落权限（IO-016） |
+| P2（1.5） | `detect` / `suggest` 无大文件预检 | 已修复：两处都先提示预计内存（DET-011、CLI-021） |
+| P2（1.5） | 同目录重跑整批失败；无用代码 | 已修复：目录扫描跳过生成产物；删除未使用的导入与常量（CLI-019） |
 
 实现要点：`write_text` 使用 `tempfile.mkstemp` 生成唯一临时文件，`os.link` 做不覆盖抢占，`os.replace` 冲突重试，覆盖时保留原文件模式，`finally` 清理；CLI 在批量开始前统一预检重名、覆盖其他输入与已存在目标，`--eol keep` 直接保持原文，stdio 使用 `backslashreplace` 避免 locale 编码中断。
 
 ## 9 剩余风险与未覆盖项
 
 - 语义质量只做了保护词与残留字抽样，没有逐章人工校对；OpenCC 词典本身的误转无法由测试发现。
+- 编码嗅探是启发式：CJK 占比 + 假名占比能分开常见 Big5 / GB18030 / Shift-JIS，但几个字的超短样本（如 4 字 Big5）仍可能判成 GB18030；这类输入需要 `--encoding` 显式指定，已写入 README 的已知限制。
+- 覆盖率的盲区风险：Big5 误判与「默认命令对简体书报错」都曾在 100% 行覆盖下存在，说明行覆盖不能代替行为断言。新增回归用例已覆盖这两条，但同类风险仍需靠审查与真实样本验收发现。
 - 并发测试已覆盖同进程线程级与独立进程（`subprocess` + 同步起跑）；非 NTFS/网络盘上硬链接语义仍未验证。
 - 内存已量化：约为文件的 15 倍；>120 MB 文件未做产品级支持，200 MB 以上需要 3 GB 以上空闲内存，建议先拆书或用段落级流式（未实现）。
 - macOS / Linux 桌面未手工验证，仅由 CI 覆盖命令行路径。
 
 ## 10 结论
 
-**本地通过，CI 待本次提交运行。** 本次提交纳入 165 个自动化用例（Windows 为 164 passed / 1 skipped，跳过 POSIX 权限用例）、657 条语句行覆盖率 100%，文档与代码一致；既有 30 MB 真实样本验收记录保留。已推送的 `656e4ea` 与 `60e11e2` 对应 CI 均为 10 组 success；本轮修复已随本次提交推送，CI 结论待运行后补充，在此之前不把旧 CI 结论套用到这些新改动。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本轮本地结果取代。
+**本地通过，CI 待本次提交运行。** 本次提交纳入 194 个自动化用例（Windows 为 192 passed / 2 skipped，跳过 POSIX 权限与 umask 用例）、722 条语句行覆盖率 100%，文档与代码一致；既有 30 MB 真实样本验收记录保留。已推送的 `656e4ea`、`60e11e2`、`c38529d` 对应 CI 均为 10 组 success；本轮修复（编码打分、同向跳过、UTF-16 BOM、rank 复杂度等）的 CI 结论待运行后补充，在此之前不把旧 CI 结论套用到新改动。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本轮本地结果取代。

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "novel-tools"
-version = "0.2.0"
+version = "0.2.1"
 description = "中文小说文本工具：繁简转换（输出 UTF-8、保留换行）、文本体检"
 readme = "README.md"
 requires-python = ">=3.9"

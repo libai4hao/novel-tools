@@ -10,8 +10,6 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-CONFIG_DIR_HINT = "OpenCC 配置"
-
 # (source, target) -> OpenCC config
 CONFIG_MATRIX: dict[tuple[str, str], str] = {
     ("t", "s"): "t2s",
@@ -48,7 +46,14 @@ def _converter(config: str):
         ) from exc
 
 
-def resolve_config(source: str, target: str) -> str:
+def resolve_config(source: str, target: str) -> str | None:
+    """返回 OpenCC 配置；源语与目标语相同时返回 None，表示无需转换。
+
+    同向（s→s、t→t、tw→tw）以前会抛「不支持的组合」，让已经简体的输入
+    在 `--to s` 下直接失败，混排目录还会拖垮整批。这里显式建模为「无需转换」。
+    """
+    if source == target:
+        return None
     key = (source, target)
     if key not in CONFIG_MATRIX:
         supported = ", ".join(f"{s}->{t}" for s, t in CONFIG_MATRIX)
@@ -116,12 +121,23 @@ def detect_script(text: str, sample_chars: int = 200_000) -> str:
     return "t"
 
 
+def changed_lines(old: str, new: str, limit: int | None = None) -> tuple[int, list[tuple[str, str]]]:
+    """一次扫描同时得到「变化行总数」与前 `limit` 行对照。
+
+    `--dry-run` 以前把 `preview_pairs` 的 5 条上限当成总数打印（实际改了 50 行也报“5 处”），
+    这里把总数和样本分开返回。
+    """
+    total = 0
+    pairs: list[tuple[str, str]] = []
+    for before, after in zip(old.splitlines(), new.splitlines()):
+        if before == after:
+            continue
+        total += 1
+        if limit is None or len(pairs) < limit:
+            pairs.append((before, after))
+    return total, pairs
+
+
 def preview_pairs(old: str, new: str, limit: int = 5) -> list[tuple[str, str]]:
     """挑出前几行真正发生变化的对照，用于 --dry-run。"""
-    pairs = []
-    for before, after in zip(old.splitlines(), new.splitlines()):
-        if before != after:
-            pairs.append((before, after))
-            if len(pairs) >= limit:
-                break
-    return pairs
+    return changed_lines(old, new, limit)[1]
