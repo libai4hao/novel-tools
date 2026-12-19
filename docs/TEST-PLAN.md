@@ -299,7 +299,7 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 随后记录本轮结论的文档提交 `dc9fde0` 的运行 [`50503466547`](https://github.com/libai4hao/novel-tools/actions/runs/50503466547) 同样 11 个作业全部 success。
 
-> **已知阻塞（2026-12-19 15:15Z 起）**：提交 `7595e0e` 的运行 [`50503638015`](https://github.com/libai4hao/novel-tools/actions/runs/50503638015) 与手动触发的 [`50504488985`](https://github.com/libai4hao/novel-tools/actions/runs/50504488985) 均未真正执行，Annotations 统一为 `The job was not started because recent account payments have failed or your spending limit needs to be increased`。这是账号计费/额度问题，不是代码或工作流缺陷：同一份代码在 `7ce80c5`、`dc9fde0` 上已 11 组全绿。需在 GitHub 的 Billing & plans 中恢复付款或提高 spending limit 后再触发；在此之前不把这两次 failure 记为测试失败。
+> **2026-12-19 15:15Z–16:15Z 的计费阻塞（已恢复）**：提交 `7595e0e` 的运行 [`50503638015`](https://github.com/libai4hao/novel-tools/actions/runs/50503638015) 与手动触发的 [`50504488985`](https://github.com/libai4hao/novel-tools/actions/runs/50504488985) 未真正执行，Annotations 统一为 `The job was not started because recent account payments have failed or your spending limit needs to be increased`。这是账号计费/额度问题，不是代码或工作流缺陷——同一份工作流此前两次运行全绿；恢复额度后，推送 `5d3ef34` 的运行 [`50510262852`](https://github.com/libai4hao/novel-tools/actions/runs/50510262852) 又是 **11 个作业全部 success**（墙钟 63 s，10 个矩阵作业日志均为 `721 语句 0 miss 100%`）。这两次未启动的运行不记为测试失败。
 
 ## 7 与 1.0 记录的差异
 
