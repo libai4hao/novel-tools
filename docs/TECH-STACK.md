@@ -36,8 +36,9 @@
 - 用例只用到 `assertEqual` / `assertRaises` / `assertIn`，unittest 足够。
 - `pyproject.toml` 写了 `[tool.pytest.ini_options]`，装了 pytest 也能直接 `pytest -q`，不锁定团队工具。
 - 需要 fixture / 参数化时再迁 pytest，用例写法不用大改。
-- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 722 条语句全命中。
-- CI 用 GitHub Actions 矩阵（Python 3.9–3.13 × Ubuntu/Windows，3.9 固定 ubuntu-22.04）跑 `coverage run -m pytest`、`coverage report` 和 `scripts/check_docs.py`，不需要额外的服务或密钥。
+- 覆盖率用 `coverage.py`（pytest-cov 的底层），`[tool.coverage.run]` 只统计 `src/novel_tools`，`fail_under = 95`；当前 721 条语句全命中。
+- CI 用 GitHub Actions 矩阵跑 `coverage run -m pytest` 与 `coverage report`：Linux 覆盖 Python 3.9–3.15，Windows 取 3.9 / 3.13 / 3.15 三档（3.9 固定 ubuntu-22.04，其余用 ubuntu-latest）；lint、`compileall`、弃用告警当错误、文档检查（含版本号一致性）与打包冒烟集中在单个 `quality` 作业，不需要额外的服务或密钥。开发依赖为 `pytest` / `coverage` / `pyflakes`。
+- 静态检查选 `pyflakes`：零配置，只报未定义名与未使用导入这类真问题，不掺格式偏好；备选 `ruff` 规则与速度更好，但要额外配置文件与更多依赖，规模变大再换。
 
 ### 4. 打包：setuptools + src 布局
 
@@ -63,7 +64,7 @@
 ### 7. 文档：Markdown + 脚本校验
 
 - `README.md` 面向使用者，`docs/ARCHITECTURE.md` / `docs/TECH-STACK.md` / `docs/CODE-MAP.md` / `docs/TEST-PLAN.md` 面向维护者。
-- `scripts/check_docs.py` 把「文档里写的文件、符号、命令行参数」与真实代码对照，纳入 `tests/test_docs_consistency.py`。
+- `scripts/check_docs.py` 把「文档里写的文件、符号、命令行参数、版本号」与真实代码对照，纳入 `tests/test_docs_consistency.py`。
 - 不用文档生成器（Sphinx / mkdocs）：本项目符号量小，手写 Markdown 更直观；一致性靠脚本而不是靠工具链。
 
 ### 8. 许可证：MIT
@@ -85,7 +86,7 @@
 | 转换 | t2s，18.6–21 s |
 | 吞吐 | 约 1.8–2 μs/字符（含读盘、写盘） |
 | 内存 | 峰值 436 MiB（约 15 倍）；116 MB 样本 1,689 MiB / 78 s |
-| 测试 | 194 个用例（含并发、硬链接降级、内存预检、候选去重、Big5/Shift-JIS/UTF-32 识别、GBK stdout、权限保持），pytest 运行约 8 s，行覆盖率 100% |
+| 测试 | 196 个用例（含并发、硬链接降级、内存预检、候选去重、Big5/Shift-JIS/UTF-32 识别、GBK stdout、权限保持），pytest 运行约 8 s，行覆盖率 100% |
 
 
 

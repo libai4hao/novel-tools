@@ -17,8 +17,9 @@ novel-tools/
 │  └─ CODE-MAP.md            # 本文件
 ├─ scripts/
 │  └─ check_docs.py          # 文档 ↔ 代码一致性检查
-├─ .github/workflows/
-│  └─ tests.yml              # CI：测试 + 覆盖率 + 文档检查
+├─ .github/
+│  ├─ workflows/tests.yml    # CI：矩阵测试 + 覆盖率门禁；lint / 文档 / 打包冒烟
+│  └─ dependabot.yml         # 动作与开发依赖按月批量升级
 ├─ src/novel_tools/
 │  ├─ __init__.py            # 版本号
 │  ├─ cli.py                 # 命令行编排
@@ -196,10 +197,12 @@ novel-tools/
 
 | 门禁 | 命令 | 阈值 |
 | --- | --- | --- |
-| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 194 用例；Windows 为 192 passed / 2 skipped（POSIX 权限用例） |
-| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 722 语句 100% |
+| 测试 | `python -m pytest -q`（或 `python -m unittest discover -s tests`） | 196 用例；Windows 为 194 passed / 2 skipped（POSIX 权限用例） |
+| 覆盖率 | `python -m coverage run -m pytest -q` → `python -m coverage report` | ≥95%，当前 721 语句 100% |
 | 文档一致性 | `python scripts/check_docs.py` | 0 问题 |
-| CI | `.github/workflows/tests.yml` | 10 组：3.10–3.13 × Ubuntu/Windows，3.9 × ubuntu-22.04/Windows |
+| 静态检查 | `python -m pyflakes src tests scripts` | 0 告警（`pyflakes` 在 `[dev]` 里） |
+| CI 矩阵 | `.github/workflows/tests.yml` | 10 组：Linux 3.9–3.15，Windows 3.9 / 3.13 / 3.15 |
+| CI quality | 同上 `quality` 作业（3.15） | lint + `compileall` + 告警即错误 + 文档（含版本号一致性）+ wheel 安装后 `novel` 冒烟 |
 
 ## 一致性检查
 
@@ -214,6 +217,7 @@ python -m unittest tests.test_docs_consistency -v
 2. `src/` 下每个 `.py` 都出现在符号索引中（新增模块不能忘记登记）；
 3. README 与 `docs/*.md` 里出现的 `--参数` 都在 argparse 中定义；
 4. 文档里出现的 `novel <子命令>` 都是真实子命令；
-5. README 引用的 `docs/*.md` 链接都存在。
+5. README 引用的 `docs/*.md` 链接都存在；
+6. `pyproject.toml` 的 `version` 等于 `novel_tools.__version__`。
 
 

@@ -3,7 +3,7 @@
 | 项 | 值 |
 |---|---|
 | 项目版本 | `0.2.1`（默认输出 UTF-8） |
-| 文档版本 | `1.5`（2026-11-28） |
+| 文档版本 | `1.6`（2026-12-19） |
 | 依据 | 仓库 `main` 源码、`README.md`、`docs/ARCHITECTURE.md`、`docs/TECH-STACK.md`、`docs/CODE-MAP.md`、`tests/`、CI 配置，以及 30 MB 级小说样本 |
 | 测试类型 | 单元测试、CLI 集成测试、编码/文件往返、大文件验收、文档一致性检查、并发与故障注入 |
 
@@ -13,7 +13,7 @@
 
 上一版（1.0）在缺少 OpenCC 的环境中执行，全量测试为 `50 passed / 52 failed`，覆盖率与大文件转换均未验证，结论为“部分通过”。本次复核确认：
 
-- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 194 个用例纳入回归（Windows 为 192 passed / 2 skipped，跳过 POSIX 权限用例）。
+- 那些失败是环境缺 `opencc` 导致，不是产品缺陷；在依赖完整的环境中 196 个用例纳入回归（Windows 为 194 passed / 2 skipped，跳过 POSIX 权限用例）。
 - 1.0 提出的 P1/P2/P3 建议已全部落成代码与测试（见第 8 节），本文数据全部重跑。
 - 1.0 的样本事实（大小、编码、字符/行/汉字/章节/缩进、SHA-256）与本次一致，予以保留。
 - 1.0 的“UTF-16 读取未覆盖”“同名批量输出未处理”“`--in-place` 组合语义未固化”等缺口已补齐，不再是待验证项。
@@ -39,11 +39,17 @@
 ### 2.1 本地实测环境
 
 - Windows，Python 3.11.4，Git Bash；本轮回归与隔离安装验收均使用该解释器。
-- 运行依赖 `opencc-python-reimplemented 0.1.7`；开发依赖 `pytest 7.4.0`、`coverage 7.17.4`（覆盖率工具安装在临时目录，本轮使用纯 Python tracer）。
+- 运行依赖 `opencc-python-reimplemented 0.1.7`；开发依赖 `pytest 7.4.0`、`coverage 7.17.4`、`pyflakes 3.0.1`（覆盖率工具安装在临时目录，本轮使用纯 Python tracer）。
 
 ### 2.2 CI 矩阵
 
-`.github/workflows/tests.yml` 覆盖 10 组：Python 3.10 / 3.11 / 3.12 / 3.13 × Ubuntu + Windows，以及 Python 3.9 × Ubuntu 22.04 + Windows（`ubuntu-latest` 已无 3.9 构建，故固定 22.04）。
+`.github/workflows/tests.yml` 覆盖 10 个测试作业：Linux 跑满 Python 3.9 / 3.10 / 3.11 / 3.12 / 3.13 / 3.14 / 3.15（3.9 在 `ubuntu-latest` 已无构建，固定 ubuntu-22.04），Windows 取 3.9 / 3.13 / 3.15 三档。平台差异（路径、权限、换行）与版本差异（语法、弃用）基本正交，Windows 三档足以覆盖，同时把节省的作业额度用来补齐 3.14 / 3.15 这两个最新版本。
+
+3.14 / 3.15 在本地实测通过（194 passed / 2 skipped / 16 subtests，721 语句 100% 覆盖、`pyflakes` 无告警、文档一致），因此不在矩阵里标 experimental，直接作为必需门禁。
+
+矩阵每组只跑 `coverage run -m pytest` 与 `coverage report`；另有一个 `quality` 作业（ubuntu-latest + 3.15）依次跑 `pyflakes`、`compileall`、`python -W error::DeprecationWarning -m pytest -q`（弃用告警当错误，提前暴露新版本问题）、`scripts/check_docs.py`（其中一项是版本一致性：`pyproject.toml` 的 `version` 必须等于 `novel_tools.__version__`），再 `pip wheel` 打 wheel、装进干净 venv，用安装出来的 `novel` 做一次「繁体文件 → 简体」冒烟并 `grep` 校验产物。这条链路此前完全没有 CI 覆盖：测试走的是可编辑安装，入口脚本与 wheel 元数据（`entry_points`、`license-files`）坏了只有发版时才会发现；版本号写在 `pyproject.toml` 与 `__init__.py` 两处，此前只能靠人记得同步。
+
+工作流级配置：`permissions: contents: read`、`concurrency` 取消同分支旧运行、每个作业 `timeout-minutes`、`setup-python` 按 `pyproject.toml` 缓存 pip 依赖，并支持 `workflow_dispatch` 手动触发与 `v*` tag 触发。动作与开发依赖的升级交给 `.github/dependabot.yml`（按月分组），避免再出现本次复核发现的动作主版本落后四代的情况。
 
 ### 2.3 安装
 
@@ -60,6 +66,7 @@ python -m pip install -e ".[dev]"
 ```powershell
 python -m pytest -q                              # 全量
 python -m coverage run -m pytest -q; python -m coverage report
+python -m pyflakes src tests scripts             # 静态检查
 python scripts/check_docs.py                     # 文档一致性
 python -m compileall -q src tests scripts        # 语法编译
 ```
@@ -265,9 +272,11 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 | 检查项 | 结果 |
 |---|---|
-| `python -m pytest -q` | **192 passed / 2 skipped**（Windows 跳过 POSIX 权限与 umask 用例，约 8 s） |
-| 覆盖率 | **722 条语句，0 miss，100%**（门槛 95%） |
-| `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接） |
+| `python -m pytest -q` | **194 passed / 2 skipped**（Windows 跳过 POSIX 权限与 umask 用例，约 8 s） |
+| 多版本回归 | Python 3.9 / 3.11 / 3.14 / 3.15 各跑一遍全量：均 194 passed / 2 skipped，721 语句 100% |
+| 覆盖率 | **721 条语句，0 miss，100%**（门槛 95%） |
+| `python -m pyflakes src tests scripts` | 通过（0 告警） |
+| `python scripts/check_docs.py` | 通过（符号、模块、CLI 参数、子命令、链接、版本号） |
 | `python -m compileall -q src tests scripts` | 通过 |
 | `--version` / `convert --help` / `configs` | 通过 |
 
@@ -275,22 +284,21 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 已推送提交 [`656e4ea`](https://github.com/libai4hao/novel-tools/actions/runs/45541509032)：10 组全部 success。随后测试计划 CI 记录提交 `60e11e2` 的运行 [`45541829089`](https://github.com/libai4hao/novel-tools/actions/runs/45541829089) 也为 10 组 success。
 
-> 本轮新增的 Shift-JIS / UTF-32 BOM / CR-only / OSError 续跑 / 候选去重修复已随本次提交推送；CI 结论待运行后补充。
+> 1.5 轮的 Shift-JIS / UTF-32 BOM / CR-only / OSError 续跑 / 候选去重、编码打分 / 同向跳过 / UTF-16 BOM / rank 复杂度修复均已推送，对应 CI 结论为 10 组 success。
 
-| Python | Ubuntu | Windows |
+1.6 轮把矩阵从「3.10–3.13 全双平台 + 3.9」改为「Linux 3.9–3.15 跑满 + Windows 3.9 / 3.13 / 3.15 三档」，并新增 `quality` 作业（lint、字节码编译、弃用告警当错误、文档与版本号一致性、wheel 安装后 CLI 冒烟）。上述改动需要一次真实运行验证：
+
+| 作业 | 覆盖 | 结论 |
 |---|---|---|
-| 3.9 | success（ubuntu-22.04） | success |
-| 3.10 | success | success |
-| 3.11 | success | success |
-| 3.12 | success | success |
-| 3.13 | success | success |
+| 矩阵（10） | py3.9 / 3.10 / 3.11 / 3.12 / 3.13 / 3.14 / 3.15 × Linux，py3.9 / 3.13 / 3.15 × Windows | 待运行 |
+| quality | lint + compileall + `-W error::DeprecationWarning` + docs + wheel 冒烟 | 待运行 |
 
 ## 7 与 1.0 记录的差异
 
 | 项 | 1.0 | 1.4（本次） |
 |---|---|---|
-| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 192 passed / 2 skipped（POSIX 权限 / umask 用例） |
-| 覆盖率 | 未验证 | 722 语句 100%，门槛 95% |
+| 全量测试 | 50 passed / 52 failed（缺 OpenCC） | 194 passed / 2 skipped（POSIX 权限 / umask 用例） |
+| 覆盖率 | 未验证 | 721 语句 100%，门槛 95% |
 | 大文件转换 | 未执行 | 已执行：普通 18.6–19.2 s，带保护词 20.05 s |
 | CI | 8 组，无 3.12 | 10 组，含 3.12 |
 | 编码读取 | UTF-16 仅覆盖输出 | 增加 LE/BE 读回（ENC-011） |
@@ -340,4 +348,4 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 ## 10 结论
 
-**本地通过，CI 待本次提交运行。** 本次提交纳入 194 个自动化用例（Windows 为 192 passed / 2 skipped，跳过 POSIX 权限与 umask 用例）、722 条语句行覆盖率 100%，文档与代码一致；既有 30 MB 真实样本验收记录保留。已推送的 `656e4ea`、`60e11e2`、`c38529d` 对应 CI 均为 10 组 success；本轮修复（编码打分、同向跳过、UTF-16 BOM、rank 复杂度等）的 CI 结论待运行后补充，在此之前不把旧 CI 结论套用到新改动。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本轮本地结果取代。
+**本地通过，CI 待本次提交运行。** 本次提交纳入 196 个自动化用例（Windows 为 194 passed / 2 skipped，跳过 POSIX 权限与 umask 用例）、721 条语句行覆盖率 100%，文档与代码一致；既有 30 MB 真实样本验收记录保留。已推送的 `656e4ea`、`60e11e2`、`c38529d` 对应 CI 均为 10 组 success；本轮修复（编码打分、同向跳过、UTF-16 BOM、rank 复杂度等）的 CI 结论待运行后补充，在此之前不把旧 CI 结论套用到新改动。1.0 的“部分通过”系环境缺 OpenCC 所致，已由本轮本地结果取代。

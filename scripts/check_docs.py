@@ -5,7 +5,8 @@
 2. src/ 下每个 .py 都被符号索引登记；
 3. README 与 docs/*.md 中出现的 --参数 都在 argparse 中定义；
 4. 文档里出现的 `novel <子命令>` 都是真实子命令；
-5. 文档引用的 docs/*.md 链接都存在。
+5. 文档引用的 docs/*.md 链接都存在；
+6. pyproject.toml 的 version 与 novel_tools.__version__ 一致。
 
 用法：python scripts/check_docs.py
 """
@@ -122,10 +123,35 @@ def check_docs_text(name: str, text: str, options: set[str], subcommands: set[st
     return issues
 
 
+def check_version(project: str, package: str) -> list[str]:
+    """版本号写在两处，发版时最容易只改一处。"""
+    if project == package:
+        return []
+    return [f"版本号不一致: pyproject.toml={project} / __init__.py={package}"]
+
+
+def declared_versions() -> tuple[str, str]:
+    pyproject = ROOT / "pyproject.toml"
+    project_version = ""
+    for line in pyproject.read_text(encoding="utf-8").splitlines():
+        if line.startswith("version ="):
+            project_version = line.split("=", 1)[1].strip().strip('"').strip("'")
+            break
+    sys.path.insert(0, str(ROOT / "src"))
+    from novel_tools import __version__ as package_version
+
+    return project_version, package_version
+
+
 def run_checks() -> list[str]:
     code_map_text = CODE_MAP.read_text(encoding="utf-8")
     entries = parse_symbol_index(code_map_text)
     issues = check_symbol_index(entries)
+
+    project_version, package_version = declared_versions()
+    if not project_version:
+        issues.append("pyproject.toml 缺少 version 字段")
+    issues.extend(check_version(project_version, package_version))
 
     # 文档里的参数、子命令、链接
     subcommands, options, _dests = cli_surface()
@@ -156,7 +182,7 @@ def main() -> int:
         for issue in issues:
             print(f"  ✗ {issue}")
         return 1
-    print("文档与代码一致：符号、模块、CLI 参数、子命令、链接全部通过")
+    print("文档与代码一致：符号、模块、CLI 参数、子命令、链接、版本号全部通过")
     return 0
 
 

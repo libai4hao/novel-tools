@@ -23,6 +23,16 @@ class DocsConsistencyTest(unittest.TestCase):
         }
         self.assertTrue(sources.issubset(indexed), f"未登记模块: {sources - indexed}")
 
+    def test_version_matches_package(self):
+        project, package = check_docs.declared_versions()
+        self.assertTrue(project)
+        self.assertEqual(check_docs.check_version(project, package), [])
+
+    def test_version_mismatch_is_reported(self):
+        issues = check_docs.check_version("0.0.1", "0.0.2")
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn("版本号不一致", issues[0])
+
     def test_cli_options_documented(self):
         subcommands, options, _ = check_docs.cli_surface()
         self.assertIn("convert", subcommands)

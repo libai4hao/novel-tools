@@ -181,28 +181,26 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 for before, after in pairs:
                     print(f"    - {before.strip()[:90]}")
                     print(f"    + {after.strip()[:90]}")
-                continue
-
-            write_text(
-                dst,
-                converted,
-                encoding=out_encoding,
-                bom=target_bom,
-                eol=target_eol,
-                overwrite=args.force or args.in_place,
-            )
+            else:
+                write_text(
+                    dst,
+                    converted,
+                    encoding=out_encoding,
+                    bom=target_bom,
+                    eol=target_eol,
+                    overwrite=args.force or args.in_place,
+                )
+                elapsed = time.perf_counter() - t0
+                total_secs += elapsed
+                total_chars += len(text)
+                print(
+                    f"✓ {src.name} -> {Path(dst).name}  {config}  {len(text):,} 字  "
+                    f"[{meta.encoding} -> {out_encoding} / {display_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
+                )
         except (ValueError, OSError) as exc:
             print(f"✗ {src.name}: {exc}", file=sys.stderr)
             failures += 1
             continue
-
-        elapsed = time.perf_counter() - t0
-        total_secs += elapsed
-        total_chars += len(text)
-        print(
-            f"✓ {src.name} -> {Path(dst).name}  {config}  {len(text):,} 字  "
-            f"[{meta.encoding} -> {out_encoding} / {display_eol}{' / BOM' if target_bom else ''}]  {elapsed:.2f}s"
-        )
 
     if not args.dry_run:
         done = len(files) - failures - skipped

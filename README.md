@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/libai4hao/novel-tools/actions/workflows/tests.yml/badge.svg)](https://github.com/libai4hao/novel-tools/actions/workflows/tests.yml)
 [![coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)](docs/TEST-PLAN.md)
-[![python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](pyproject.toml)
+[![python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue)](pyproject.toml)
 
 中文小说文本工具集，目前包含：
 
@@ -102,7 +102,8 @@ novel suggest 书.simp.txt    # 3. 查残留专名，确认后加入保护词表
 pip install -e .[dev]
 python -m pytest -q                    # 或 python -m unittest discover -s tests
 python -m coverage run -m pytest -q; python -m coverage report   # 当前 100% 行覆盖
-python scripts/check_docs.py           # 文档与代码一致性（符号 / 参数 / 链接）
+python -m pyflakes src tests scripts   # 静态检查（未用导入 / 未定义名）
+python scripts/check_docs.py           # 文档与代码一致性（符号 / 参数 / 链接 / 版本号）
 ```
 
 测试分层：
@@ -110,9 +111,14 @@ python scripts/check_docs.py           # 文档与代码一致性（符号 / 参
 - **单元**：编码嗅探（含 Big5 / Shift-JIS 回归）/ BOM / 换行往返、词级转换与保护词边界、体检判定分支
 - **端到端**：CLI 四个子命令，覆盖目录批处理、默认命名、覆盖策略、混合方向批次跳过、目录重跑、UTF-16 输出回读、GB18030 转 UTF-8、混合换行、JSON 输出、失败退出码
 - **负例**：非法编码、BOM 与 GB18030 冲突、不支持的方向组合、文档里的假符号/假参数
-- **一致性**：`check_docs.py` 校验符号索引、模块覆盖率、CLI 参数和文档链接
+- **一致性**：`check_docs.py` 校验符号索引、模块覆盖率、CLI 参数、文档链接与版本号
 
-CI 在 GitHub Actions 上跑 Python 3.9 / 3.10 / 3.11 / 3.12 / 3.13 × Ubuntu / Windows 十组组合，每组都执行测试、覆盖率门禁（≥95%）与文档检查。
+CI 在 GitHub Actions 上跑两段：
+
+- **矩阵**：十组，Linux 跑满 3.9–3.15，Windows 取 3.9 / 3.13 / 3.15 三档（平台差异与版本差异基本正交）；每组执行测试与覆盖率门禁（≥95%）。
+- **quality**：单一作业跑 `pyflakes`、`compileall`、以弃用告警为错误的 pytest、`check_docs.py`（含版本号一致性），再打 wheel 装进干净 venv，用安装出来的 `novel` 做一次真实繁体转简体冒烟——覆盖测试碰不到的打包与 entry point 路径。
+
+同一分支的旧运行会被 `concurrency` 取消，作业带 `timeout-minutes` 与 `permissions: contents: read`，pip 依赖按 `pyproject.toml` 缓存。
 
 目录结构：
 
@@ -127,7 +133,7 @@ src/novel_tools/
 tests/          # unittest 用例 + 繁体样例
 docs/           # 架构、技术选型、代码地图、测试计划、路线图
 scripts/        # check_docs.py 一致性检查
-.github/        # CI：测试 + 覆盖率 + 文档检查
+.github/        # CI：矩阵测试 + 覆盖率门禁 + lint/文档/打包冒烟；Dependabot 月度升级
 ```
 
 ## 实测

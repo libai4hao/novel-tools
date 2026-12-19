@@ -15,7 +15,7 @@ keywords = ["novel", "chinese", "opencc", "traditional", "simplified"]
 dependencies = ["opencc-python-reimplemented>=0.1.7"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "coverage>=7"]
+dev = ["pytest>=7", "coverage>=7", "pyflakes>=3"]
 
 [project.scripts]
 novel = "novel_tools.cli:main"

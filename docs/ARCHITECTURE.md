@@ -105,9 +105,10 @@ cli 还会调用 `memory.py`（体积预检）与 `suggest.py`（候选提取）
 | 端到端 | CLI 四个子命令：批处理、命名、覆盖策略、GB18030、混合换行、JSON、大文件预检、候选、逐文件 OSError 续跑、退出码 | `tests/test_cli.py` |
 | 并发与故障 | 唯一临时文件、替换失败回滚、并发覆盖、`overwrite=False` 抢占 | `tests/test_encoding.py` |
 | 负例 | 非法字节、BOM 冲突、不支持方向、伪造符号/参数 | 同上 + `tests/test_docs_consistency.py` |
-| 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接 | `scripts/check_docs.py` |
+| 文档一致性 | 符号索引、模块覆盖、CLI 参数、文档链接、版本号对齐 | `scripts/check_docs.py` |
 
-- 行覆盖率 100%（722 条语句），CI 门禁 95%，矩阵为 Python 3.9–3.13 × Ubuntu / Windows（3.9 固定 ubuntu-22.04）。
+- 行覆盖率 100%（721 条语句），CI 门禁 95%。矩阵十组：Linux 跑满 Python 3.9–3.15（3.9 固定 ubuntu-22.04），Windows 取 3.9 / 3.13 / 3.15 三档——平台差异（路径、权限、换行）与版本差异（语法、弃用）基本正交，三档足够。
+- 矩阵只跑测试与覆盖率；lint、字节码编译、弃用告警当错误、文档一致性、版本号对齐与「打 wheel → 干净 venv → `novel` 真实转换」冒烟收在一个 quality 作业里（Python 3.15），避免十个矩阵作业重复执行同样的静态检查。
 - 覆盖率不等于行为覆盖：Big5 误判曾是「每行都执行过、但没有任何断言」的盲区，现已补 8 句 Big5 正例与方向、BOM、样板上限等回归用例。
 - `unittest` 与 `pytest` 两种入口都能跑；CI 用 pytest，本地可用 unittest，不锁定工具。
 - 大文件不在单测里造 30 MB 数据，避免测试时长膨胀；真实小说作为手动验收样本。

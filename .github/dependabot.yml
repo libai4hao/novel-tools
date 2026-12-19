@@ -1,0 +1,20 @@
+version: 2
+
+updates:
+  # 动作版本落后是这次 CI 复核发现的问题之一（checkout v4 / setup-python v5 对 v7），
+  # 交给 Dependabot 按月提 PR，避免再靠人工发现。
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      dev-deps:
+        patterns: ["*"]
