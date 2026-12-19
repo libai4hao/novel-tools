@@ -286,12 +286,16 @@ novel detect ".\out\protected\我有一扇穿界门.simp.txt"
 
 > 1.5 轮的 Shift-JIS / UTF-32 BOM / CR-only / OSError 续跑 / 候选去重、编码打分 / 同向跳过 / UTF-16 BOM / rank 复杂度修复均已推送，对应 CI 结论为 10 组 success。
 
-1.6 轮把矩阵从「3.10–3.13 全双平台 + 3.9」改为「Linux 3.9–3.15 跑满 + Windows 3.9 / 3.13 / 3.15 三档」，并新增 `quality` 作业（lint、字节码编译、弃用告警当错误、文档与版本号一致性、wheel 安装后 CLI 冒烟）。上述改动需要一次真实运行验证：
+1.6 轮把矩阵从「3.10–3.13 全双平台 + 3.9」改为「Linux 3.9–3.15 跑满 + Windows 3.9 / 3.13 / 3.15 三档」，并新增 `quality` 作业（lint、字节码编译、弃用告警当错误、文档与版本号一致性、wheel 安装后 CLI 冒烟）。运行 [`50503020153`](https://github.com/libai4hao/novel-tools/actions/runs/50503020153) 覆盖提交 `7ce80c5`：**11 个作业全部 success**，作业墙钟 95 s（上一轮 10 个作业为 112 s）。
 
 | 作业 | 覆盖 | 结论 |
 |---|---|---|
-| 矩阵（10） | py3.9 / 3.10 / 3.11 / 3.12 / 3.13 / 3.14 / 3.15 × Linux，py3.9 / 3.13 / 3.15 × Windows | 待运行 |
-| quality | lint + compileall + `-W error::DeprecationWarning` + docs + wheel 冒烟 | 待运行 |
+| 矩阵（10） | py3.9 / 3.10 / 3.11 / 3.12 / 3.13 / 3.14 / 3.15 × Linux，py3.9 / 3.13 / 3.15 × Windows | 全部 success |
+| quality | lint + compileall + `-W error::DeprecationWarning` + docs + wheel 冒烟 | success |
+
+日志实测：每个矩阵作业均 `721 语句 0 miss 100%`；3.14 / 3.15 的 Linux 作业与 3.15 的 Windows 作业首次在 CI 通过；`quality` 作业 27 s 内跑完 lint（<1 s）、bytecode（1 s）、告警即错误的全量测试（8 s）、文档检查（<1 s）与 wheel 安装冒烟（4 s），其中 Install 7 s。
+
+`dependabot.yml` 生效后，同日已触发 actions 与 pip 两个生态的更新作业（当前无开放 PR，说明动作与依赖都在最新范围内）；此后再有版本落后会按月开 PR，不必靠人工发现。
 
 ## 7 与 1.0 记录的差异
 
